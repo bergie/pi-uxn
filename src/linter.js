@@ -227,7 +227,7 @@ function checkMetadata(lines, file, violations) {
 			tokens.push(t);
 		}
 	}
-	const seq = tokens.slice(0, 4).join(' ');
+	const seq = tokens.slice(0, 3).join(' ');
 	if (seq !== ';meta #06 DEO2') {
 		violations.push({
 			file, line: progIndex + 1, rule: 'MISSING_METADATA_HEADER', severity: 'warn',

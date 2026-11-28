@@ -109,7 +109,13 @@ export function stackHex(stack, ptr) {
 }
 
 export class Uxn {
-	constructor() {
+	/**
+	 * @param {{strict?: boolean}} [options] - strict (default) traps on stack
+	 *   underflow/overflow; lenient reproduces the reference core's silent
+	 *   circular wrap for validating ROMs like the official opctest.
+	 */
+	constructor(options = {}) {
+		this.strict = options.strict !== false;
 		/** @type {Uint8Array} */
 		this.ram = new Uint8Array(RAM_PAGES * 0x10000);
 		/** @type {Uint8Array} 16 devices x 16 ports */
@@ -337,13 +343,14 @@ export class Uxn {
 	 */
 	popV(stk, size) {
 		const ptr = stk === 0 ? this.wstPtr : this.rstPtr;
-		if (ptr < size) {
+		if (this.strict && ptr < size) {
 			throw new UxnFault(stk === 0 ? 'WST_UNDERFLOW' : 'RST_UNDERFLOW', this.pcAtFault, this.opAtFault);
 		}
 		const stack = stk === 0 ? this.wst : this.rst;
-		const val = size === 2 ? ((stack[ptr - 2] << 8) | stack[ptr - 1]) : stack[ptr - 1];
-		if (stk === 0) this.wstPtr = ptr - size;
-		else this.rstPtr = ptr - size;
+		const val = size === 2 ? ((stack[(ptr - 2) & 0xff] << 8) | stack[(ptr - 1) & 0xff]) : stack[(ptr - 1) & 0xff];
+		const next = (ptr - size) & 0xff;
+		if (stk === 0) this.wstPtr = next;
+		else this.rstPtr = next;
 		return val;
 	}
 
@@ -355,11 +362,13 @@ export class Uxn {
 	 */
 	peekV(stk, size, back) {
 		const ptr = stk === 0 ? this.wstPtr : this.rstPtr;
-		if (ptr < back + size - 1) {
+		if (this.strict && ptr < back + size - 1) {
 			throw new UxnFault(stk === 0 ? 'WST_UNDERFLOW' : 'RST_UNDERFLOW', this.pcAtFault, this.opAtFault);
 		}
 		const stack = stk === 0 ? this.wst : this.rst;
-		return size === 2 ? ((stack[ptr - back - 1] << 8) | stack[ptr - back]) : stack[ptr - back];
+		return size === 2
+			? ((stack[(ptr - back - 1) & 0xff] << 8) | stack[(ptr - back) & 0xff])
+			: stack[(ptr - back) & 0xff];
 	}
 
 	/**
@@ -371,18 +380,19 @@ export class Uxn {
 	 */
 	pushV(stk, size, val) {
 		const ptr = stk === 0 ? this.wstPtr : this.rstPtr;
-		if (ptr + size > 0xff) {
+		if (this.strict && ptr + size > 0xff) {
 			throw new UxnFault(stk === 0 ? 'WST_OVERFLOW' : 'RST_OVERFLOW', this.pcAtFault, this.opAtFault);
 		}
 		const stack = stk === 0 ? this.wst : this.rst;
 		if (size === 2) {
-			stack[ptr] = (val >> 8) & 0xff;
-			stack[ptr + 1] = val & 0xff;
+			stack[ptr & 0xff] = (val >> 8) & 0xff;
+			stack[(ptr + 1) & 0xff] = val & 0xff;
 		} else {
-			stack[ptr] = val & 0xff;
+			stack[ptr & 0xff] = val & 0xff;
 		}
-		if (stk === 0) this.wstPtr = ptr + size;
-		else this.rstPtr = ptr + size;
+		const next = (ptr + size) & 0xff;
+		if (stk === 0) this.wstPtr = next;
+		else this.rstPtr = next;
 	}
 
 	/**
@@ -569,17 +579,17 @@ export class Uxn {
 			case 0x0f: // STH
 				this.pushV(dst, size, a);
 				break;
-			case 0x10: { // LDZ
-				const val = bs ? this.read16(a & MASK16) : this.ram[a & MASK16];
+			case 0x10: { // LDZ (zero-page addressing wraps at 8 bits)
+				const val = bs ? ((this.ram[a] << 8) | this.ram[(a + 1) & 0xff]) : this.ram[a];
 				this.pushV(src, size, val);
 				break;
 			}
-			case 0x11: { // STZ
+			case 0x11: { // STZ (zero-page addressing wraps at 8 bits)
 				if (bs) {
-					this.ram[a & MASK16] = (b >> 8) & 0xff;
-					this.ram[(a + 1) & MASK16] = b & 0xff;
+					this.ram[a] = (b >> 8) & 0xff;
+					this.ram[(a + 1) & 0xff] = b & 0xff;
 				} else {
-					this.ram[a & MASK16] = b & 0xff;
+					this.ram[a] = b & 0xff;
 				}
 				break;
 			}

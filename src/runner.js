@@ -104,7 +104,7 @@ function tapFromAgent(events) {
 /**
  * Run a test ROM headlessly.
  * @param {string} entryPath
- * @param {{workDir?: string, maxCycles?: number, uxnasmPath?: string, mode?: 'app' | 'lib'}} [options]
+ * @param {{workDir?: string, maxCycles?: number, uxnasmPath?: string, strict?: boolean, mode?: 'app' | 'lib'}} [options]
  * @returns {Promise<TestSummary>}
  */
 export async function runTests(entryPath, options = {}) {
@@ -123,7 +123,7 @@ export async function runTests(entryPath, options = {}) {
 			failure: 'assembly failed:\n' + (asm.errors ?? []).map((e) => `${e.file}:${e.line} ${e.message}`).join('\n'),
 		};
 	}
-	const machine = createMachine({ workDir: options.workDir ?? '.' });
+	const machine = createMachine({ workDir: options.workDir ?? '.', strict: options.strict !== false });
 	machine.uxn.setSymbols(asm.symbols);
 	const rom = (await import('node:fs')).readFileSync(asm.romPath);
 	machine.loadRom(new Uint8Array(rom));

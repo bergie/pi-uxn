@@ -55,9 +55,11 @@ export function inspectRom(romPath) {
 		return info;
 	}
 	info.metaOk = true;
-	const metaAddr = ((rom[1] << 8) | rom[2]) + 0x0100;
+	/* ";meta" writes the label's RAM address (code loads at 0x0100);
+	 * the same address minus 0x100 indexes the ROM file */
+	const metaAddr = (rom[1] << 8) | rom[2];
 	info.metaAddr = metaAddr;
-	if (metaAddr >= rom.length + 0x100) {
+	if (metaAddr < 0x100 || metaAddr - 0x100 >= rom.length) {
 		info.warnings?.push('metadata address outside rom');
 		return info;
 	}

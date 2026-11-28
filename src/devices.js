@@ -20,6 +20,7 @@ import { AgentTestDevice } from './agent-device.js';
  * @property {number} [height=240]
  * @property {boolean} [lockSize=false] - refuse Screen width/height writes
  * @property {number} [fixedTimestamp] - deterministic Datetime (ms since epoch)
+ * @property {boolean} [strict=true] - fault on stack underflow/overflow instead of wrapping
  */
 
 /**
@@ -373,7 +374,7 @@ function dayOfYear(d) {
  * @param {MachineOptions} [options]
  */
 export function createMachine(options = {}) {
-	const uxn = new Uxn();
+	const uxn = new Uxn({ strict: options.strict !== false });
 	const width = options.width ?? 320;
 	const height = options.height ?? 240;
 	const system = new SystemDevice(uxn);

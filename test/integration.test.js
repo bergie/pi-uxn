@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import * as path from 'node:path';
 import * as url from 'node:url';
 import { lint } from '../src/linter.js';
-import { parseSym, findUxnasm } from '../src/assembler.js';
+import { parseSym, findUxnasm, assemble } from '../src/assembler.js';
 import { runTests, uiSim, parseTap } from '../src/runner.js';
 
 const here = path.dirname(url.fileURLToPath(import.meta.url));
@@ -100,7 +100,7 @@ test('runTests reports failing assertions with details', { skip: !hasUxnasm && '
 BRK
 @t/nope "expected 20 "failure 00
 |2000
-~${path.resolve(here, '../tal/tap.tal')}
+~../../tal/tap.tal
 `);
 	const summary = await runTests(failing);
 	assert.equal(summary.ok, false);
@@ -155,4 +155,53 @@ test('uiSim flags a redraw-happy ROM', { skip: !hasUxnasm && 'uxnasm not install
 	const result = await uiSim(busy, {});
 	assert.equal(result.ok, true);
 	assert.ok((result.idleDrawOps ?? 0) > 0);
+});
+
+test('opctest conformance: official opcode suite passes in lenient mode', { skip: !hasUxnasm && 'uxnasm not installed' }, async () => {
+	// The official 54K opcode tester (wiki.xxiivv.com/etc/opctest.tal.txt):
+	// sweeps all 256 opcode forms, verifies stack/RAM/PC/zero-page/device
+	// wrap-around and the sentinel. Runs with strict disabled, because the
+	// suite deliberately underflows/overflows the stacks to exercise the
+	// reference core's circular wrap.
+	const { createMachine } = await import('../src/devices.js');
+	const asm = await assemble(fixtures('opctest.tal'));
+	assert.equal(asm.ok, true, JSON.stringify(asm.errors));
+	const fs = await import('node:fs');
+	const machine = createMachine({ strict: false });
+	machine.uxn.setSymbols(asm.symbols ?? new Map());
+	machine.loadRom(new Uint8Array(fs.readFileSync(/** @type {string} */ (asm.romPath))));
+	const result = machine.uxn.evalVector(0x0100, 100_000_000);
+	const { stdout } = machine.console.drainOutput();
+	const lines = stdout.split('\n').filter((l) => l.trim().length > 0);
+	assert.equal(result.ok, true, JSON.stringify(result));
+	assert.equal('exitCode' in result ? result.exitCode : 0, 0, 'ROM reported failure');
+	assert.ok(lines.some((l) => l.startsWith('Opc-test: pass')), 'opcode sweep');
+	assert.ok(lines.some((l) => l.startsWith('Sentinel: pass')), 'stack sentinel');
+	for (const suite of ['Stk-wrap', 'Ram-wrap', 'Pc1-wrap', 'Pc2-wrap', 'Zer-wrap', 'Dev-wrap', 'Lt1-wrap', 'Lt2-wrap', 'Jmi-wrap', 'Jsi-wrap', 'Jci-wrap']) {
+		const line = lines.find((l) => l.startsWith(suite + ':'));
+		assert.ok(line, `missing suite ${suite}`);
+		assert.ok(line.endsWith('pass'), line);
+	}
+	assert.ok(!lines.some((l) => l.includes('fail')), 'no failing tests in output');
+});
+
+test('opctest conformance: strict mode faults exactly at the stack-wrap test', { skip: !hasUxnasm && 'uxnasm not installed' }, async () => {
+	// Documents the deliberate divergence: the harness traps on the suite's
+	// intentional stack underflow (Stk-wrap) instead of wrapping silently.
+	const { createMachine } = await import('../src/devices.js');
+	const asm = await assemble(fixtures('opctest.tal'));
+	const fs = await import('node:fs');
+	const machine = createMachine({ strict: true });
+	machine.uxn.setSymbols(asm.symbols ?? new Map());
+	machine.loadRom(new Uint8Array(fs.readFileSync(/** @type {string} */ (asm.romPath))));
+	const result = machine.uxn.evalVector(0x0100, 100_000_000);
+	assert.equal(result.ok, false);
+	if (!result.ok) {
+		assert.equal(result.fault, 'WST_UNDERFLOW');
+		assert.equal(result.symbol, 'λ00+0x32');
+	}
+	const { stdout } = machine.console.drainOutput();
+	assert.ok(stdout.includes('Opc-test: pass'), 'full opcode sweep passes under strict too');
+	assert.ok(stdout.includes('Sentinel: pass'));
+	assert.ok(!stdout.includes('fail'), 'no test failed before the fault');
 });

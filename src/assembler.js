@@ -138,9 +138,11 @@ export async function assemble(entryPath, options = {}) {
 	try {
 		await execFileP(assembler, [absEntry, romPath], { cwd: path.dirname(absEntry) });
 	} catch (err) {
-		const e = /** @type {{stderr?: string, code?: number}} */ (err);
-		errors = parseAssemblerErrors(e.stderr ?? String(err), entryPath);
-		return { ok: false, errors, stderr: e.stderr };
+		const e = /** @type {{stdout?: string, stderr?: string, code?: number}} */ (err);
+		// The newer uxnasm reports errors on stdout; older ones on stderr.
+		const output = `${e.stdout ?? ''}\n${e.stderr ?? ''}`;
+		errors = parseAssemblerErrors(output, entryPath);
+		return { ok: false, errors, stderr: output };
 	}
 	const symPath = romPath + '.sym';
 	const rom = fs.readFileSync(romPath);

@@ -50,6 +50,7 @@ The CPU core implements the complete Uxn virtual machine specification with dete
    * Bit 7 (0x80): Keep mode (k) — reads operands without decrementing stack pointer; results push on top.
    * Special literal opcodes: LIT (0x80), LIT2 (0xa0), LITr (0xc0), LIT2r (0xe0), JCI (0x20), JMI (0x40), JSI (0x60).
  * Arithmetic semantics: unsigned operands; results masked to operand width; DIV by zero yields 0 (matching the current Uxn core, not a fault).
+ * Zero-page wrapping: LDZ/STZ (and LDR/STR relative to pc, and DEI/DEO across the device page) wrap their address arithmetic at the page boundary — STZ2 at 0xff writes hi to 0xff and lo to 0x00. This is what the official opctest suite (wiki.xxiivv.com/etc/opctest.tal.txt) verifies; the suite is vendored as test/fixtures/opctest.tal and run in lenient mode as a conformance test.
  * Vector Invocation (evalVector(addr, maxCycles)):
    * Executes from addr until BRK (0x00), System/state (0x0f) non-zero exit, stack fault, or maxCycles exhaustion (default 1_000_000 cycles per vector call). On a clean BRK the stack pointers are restored to their entry values, matching the reference Uxn core, so vectors are stack-balanced by construction; leaks within a vector are caught by the AgentTest stack mark/check instead.
    * Trap Object: On fault (WST_UNDERFLOW, WST_OVERFLOW, RST_UNDERFLOW, RST_OVERFLOW, CYCLE_LIMIT), execution halts immediately and returns { ok: false, fault, pc, opcode, wst, rst, cycleCount } without throwing an unhandled JS exception.
