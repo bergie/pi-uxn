@@ -335,7 +335,11 @@ export class ScreenDevice {
           row += " ";
           continue;
         }
-        const known = glyphMap?.get(fnv1a64(bytes));
+        const known =
+          glyphMap?.get(fnv1a64(bytes)) ??
+          // Inverted (selected) cells normalize to their non-inverted
+          // glyph by flipping bit 0 of each 2-bit pixel color.
+          glyphMap?.get(fnv1a64(bytes.map((v) => v ^ 1)));
         row += known ?? "▪";
       }
       rows.push(row);

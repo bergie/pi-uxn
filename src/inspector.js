@@ -12,6 +12,8 @@ import * as fs from "node:fs";
  * @property {number} tag
  * @property {string} [name]
  * @property {number} value
+ * @property {number} [width] - icon fields (0x83): width from the first payload byte
+ * @property {number} [height] - icon fields (0x83): height from the second payload byte
  */
 
 /**
@@ -84,15 +86,20 @@ export function inspectRom(romPath) {
     const count = rom[i++];
     /** @type {MetaField[]} */
     const fields = [];
-    for (
-      let f = 0;
-      f < count && i + 2 < rom.length + 1 && i + 2 <= rom.length;
-      f++
-    ) {
+    for (let f = 0; f < count && i + 2 <= rom.length; f++) {
       const tag = rom[i++];
-      const value = i + 1 < rom.length ? (rom[i] << 8) | rom[i + 1] : rom[i];
+      const b0 = rom[i];
+      const b1 = rom[i + 1];
+      const value = (b0 << 8) | b1;
       i += 2;
-      fields.push({ tag, name: FIELD_NAMES.get(tag), value });
+      /** @type {MetaField} */
+      const field = { tag, name: FIELD_NAMES.get(tag), value };
+      if (tag === 0x83) {
+        // 24x24 appicon: the two payload bytes carry width and height
+        field.width = b0;
+        field.height = b1;
+      }
+      fields.push(field);
     }
     info.fields = fields;
   }

@@ -25,6 +25,13 @@ import * as path from "node:path";
  */
 
 /**
+ * @typedef {Object} LintResult
+ * @property {LintViolation[]} violations
+ * @property {number} files - number of .tal files visited (entry + ~includes)
+ * @property {number} routines - number of top-level routines checked
+ */
+
+/**
  * Tokenize one source line: splits off whitespace-delimited tokens while
  * tracking Uxntal comment nesting and returns any comment text seen.
  * @param {string} line
@@ -76,7 +83,7 @@ function isOpcode(token) {
  * Lint one file and its ~include tree.
  * @param {string} entryPath
  * @param {{mode?: 'app' | 'lib'}} [options]
- * @returns {Promise<LintViolation[]>}
+ * @returns {Promise<LintResult>}
  */
 export async function lint(entryPath, options = {}) {
   const mode = options.mode ?? "lib";
@@ -84,6 +91,7 @@ export async function lint(entryPath, options = {}) {
   const violations = [];
   /** @type {Set<string>} */
   const visited = new Set();
+  let routines = 0;
 
   /**
    * @param {string} file
@@ -135,6 +143,7 @@ export async function lint(entryPath, options = {}) {
           }
         }
         if (token.startsWith("@") && !/^[A-Z]/.test(token.slice(1))) {
+          routines++;
           checkStackSignature(
             lines,
             li,
@@ -164,7 +173,7 @@ export async function lint(entryPath, options = {}) {
   /** @type {boolean} */
   let inProgram = false;
   await visit(entryPath);
-  return violations;
+  return { violations, files: visited.size, routines };
 }
 
 /**
@@ -239,8 +248,9 @@ function checkStackSignature(
 }
 
 /**
- * Verify the first instruction at |0100 is `;meta #06 DEO2` and that an
- * @meta label exists, for mode 'app'.
+ * Verify the first instruction at |0100 is `;meta #06 DEO2`, that an
+ * @meta label exists, and that the @meta block stays within 256 bytes,
+ * for mode 'app'.
  * @param {string[]} lines
  * @param {string} file
  * @param {LintViolation[]} violations
@@ -275,5 +285,54 @@ function checkMetadata(lines, file, violations) {
       message:
         "no @meta label found; a Varvara application should carry a metadata block",
     });
+    return;
   }
+  // The metadata block must fit in 256 bytes (the ROM's metadata window).
+  const metaIndex = lines.findIndex((l) => /(^|\s)@meta\b/.test(l));
+  /** @type {string[]} */
+  const metaTokens = [];
+  for (let i = metaIndex; i < lines.length; i++) {
+    const line = tokenizeLine(lines[i], false).tokens;
+    const first = line[0];
+    if (
+      i > metaIndex &&
+      line.length > 0 &&
+      (first.startsWith("@") || first.startsWith("|"))
+    )
+      break; // next label or pad ends the block
+    for (const token of line) {
+      if (i === metaIndex && token === "@meta") continue;
+      metaTokens.push(token);
+    }
+  }
+  const bytes = estimateMetaBytes(metaTokens);
+  if (bytes > 256) {
+    violations.push({
+      file,
+      line: metaIndex + 1,
+      rule: "MISSING_METADATA_HEADER",
+      severity: "warn",
+      message: `@meta block is about ${bytes} bytes; the metadata block must stay within 256 bytes`,
+    });
+  }
+}
+
+/**
+ * Rough assembled byte count of a @meta block: hex byte pairs, string
+ * literals (chars + NUL terminator per quoted run) and $nn reserves.
+ * @param {string[]} tokens
+ * @returns {number}
+ */
+function estimateMetaBytes(tokens) {
+  let bytes = 0;
+  for (const token of tokens) {
+    if (/^[0-9a-fA-F]+$/.test(token) && token.length % 2 === 0) {
+      bytes += token.length / 2;
+    } else if (token.startsWith('"')) {
+      bytes += token.length - 1 + 1; // chars + NUL terminator
+    } else if (/^\$[0-9a-fA-F]+$/.test(token)) {
+      bytes += parseInt(token.slice(1), 16);
+    }
+  }
+  return bytes;
 }

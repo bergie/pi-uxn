@@ -27,7 +27,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 
 /**
  * Format a lint result compactly.
- * @param {Awaited<ReturnType<typeof lint>>} violations
+ * @param {import('./src/linter.js').LintViolation[]} violations
  * @returns {string}
  */
 function formatLint(violations) {
@@ -66,9 +66,10 @@ export default function (pi) {
       /** @type {string} */ _toolCallId,
       /** @type {any} */ params,
     ) {
-      const violations = await lint(params.entryFile, {
+      const result = await lint(params.entryFile, {
         mode: params.mode ?? "lib",
       });
+      const violations = result.violations;
       const errors = violations.filter((v) => v.severity === "error").length;
       return {
         content: [
@@ -76,7 +77,7 @@ export default function (pi) {
             type: "text",
             text:
               violations.length === 0
-                ? `OK (${errors === 0 ? "no errors" : `${errors} errors`})`
+                ? `OK (${result.files} ${result.files === 1 ? "file" : "files"}, ${result.routines} ${result.routines === 1 ? "routine" : "routines"} checked)`
                 : formatLint(violations),
           },
         ],
@@ -232,11 +233,13 @@ export default function (pi) {
           details: result,
         };
       }
-      const w = Math.floor((params.width ?? 320) / 8);
       const shown = result.grid ?? [];
-      const lines = [
+      const lines = [];
+      if (result.meta?.name) lines.push(`name: ${result.meta.name}`);
+      lines.push(
+        `fields: ${result.meta?.fields ?? 0}`,
         `size: ${result.meta?.actualWidth}x${result.meta?.actualHeight} grid: ${shown[0]?.length ?? 0}x${shown.length} idleDrawOps: ${result.idleDrawOps ?? 0}${(result.idleDrawOps ?? 0) > 0 ? " (WARNING: ROM redraws while idle)" : ""}`,
-      ];
+      );
       lines.push("+" + "-".repeat(shown[0]?.length ?? 0) + "+");
       for (const row of shown) lines.push(`|${row}|`);
       lines.push("+" + "-".repeat(shown[0]?.length ?? 0) + "+");

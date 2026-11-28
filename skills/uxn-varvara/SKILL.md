@@ -55,4 +55,4 @@ Sprite byte: `0x80` 2bpp, `0x40` foreground layer, `0x10/0x20` flip x/y, low nib
 - `uxn_test` output on failure: exact fault, resolved `@symbol+offset`, WST/RST hex dumps, zero-page non-zero bytes. Fix the named routine, not the symptom.
 - `tap.tal` (in this package's `tal/`) works in both modes: under the harness via 0xd0, and under vanilla `uxncli` printing real TAP lines. `tap-init` auto-detects which.
 - `uxn_ui_sim`'s grid maps 8x8 cells to characters via the ROM's font table (`fontSymbol` option, auto-discovered from `@font`/`@atkinson` labels); unknown non-blank tiles render as `▪`.
-- The assembler is external `uxnasm` (configurable via `PI_UXN_UXNASM`); a pure-JS assembler may replace it later behind the same interface.
+- Assembly uses the built-in pure-JS assembler (byte-identical ROM and `.sym` output with the reference `uxnasm`, verified against opctest/screen/smoke/tally); no toolchain install is needed. The external `uxnasm` binary (`engine: 'uxnasm'`, located via `PI_UXN_UXNASM` or `PATH`) remains available for byte-for-byte parity checks against a specific uxnasm build.

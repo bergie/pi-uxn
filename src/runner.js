@@ -9,6 +9,7 @@ import { assemble } from "./assembler.js";
 import { lint } from "./linter.js";
 import { createMachine } from "./devices.js";
 import { fnv1a64 } from "./screen.js";
+import { inspectRom } from "./inspector.js";
 
 /**
  * @typedef {Object} TestSummary
@@ -27,10 +28,11 @@ import { fnv1a64 } from "./screen.js";
  * Run the static lint pass and return fatal errors, if any.
  * @param {string} entryPath
  * @param {{mode?: 'app' | 'lib'}} [options]
- * @returns {Promise<{fatal: boolean, report: string, violations: number}>}
+ * @returns {Promise<{fatal: boolean, report: string, violations: number, files: number, routines: number}>}
  */
 export async function lintPass(entryPath, options = {}) {
-  const violations = await lint(entryPath, options);
+  const result = await lint(entryPath, options);
+  const violations = result.violations;
   const errors = violations.filter((v) => v.severity === "error");
   const report = violations
     .map((v) => `${v.file}:${v.line} [${v.rule}] ${v.message}`)
@@ -39,6 +41,8 @@ export async function lintPass(entryPath, options = {}) {
     fatal: errors.length > 0,
     report,
     violations: violations.length,
+    files: result.files,
+    routines: result.routines,
   };
 }
 
@@ -147,8 +151,13 @@ export async function runTests(entryPath, options = {}) {
 
   const agent = machine.agent;
   const tapLines = tapFromAgent(agent.events);
-  const tap = parseTap(tapLines.join("\n"));
-  summary.assertions = tap.passed + tap.failed;
+  const agentTap = parseTap(tapLines.join("\n"));
+  // Console/write (0x18) TAP lines count too: a ROM may emit plain TAP
+  // (1..N, ok, not ok, # diag) without using the AgentTest device.
+  const consoleTap = parseTap(stdout);
+  const passed = agentTap.passed + consoleTap.passed;
+  const failed = agentTap.failed + consoleTap.failed;
+  summary.assertions = passed + failed;
   summary.stackLeaks = agent.events.filter(
     (e) => e.type === "stack-leak",
   ).length;
@@ -171,11 +180,17 @@ export async function runTests(entryPath, options = {}) {
       .join("\n");
   } else if (
     summary.stackLeaks > 0 ||
-    tap.failed > 0 ||
+    failed > 0 ||
     ("exitCode" in result && result.exitCode !== 0)
   ) {
     summary.ok = false;
-    const failLines = tapLines.filter((l) => l.startsWith("not ok"));
+    const failLines = [
+      ...tapLines.filter((l) => l.startsWith("not ok")),
+      ...stdout
+        .split("\n")
+        .map((l) => l.trim())
+        .filter((l) => l.startsWith("not ok")),
+    ];
     summary.failure =
       [
         failLines.length ? "failing assertions:\n" + failLines.join("\n") : "",
@@ -262,14 +277,10 @@ export async function uiSim(entryPath, options = {}) {
   const rom = (await import("node:fs")).readFileSync(asm.romPath);
   machine.loadRom(new Uint8Array(rom));
 
-  // Verify metadata registration: first instruction at 0x0100 must be
-  // a0 hb lb 80 06 37.
-  const head = machine.uxn.ram.subarray(0x0100, 0x0106);
-  const metaOk =
-    head[0] === 0xa0 &&
-    head[3] === 0x80 &&
-    head[4] === 0x06 &&
-    head[5] === 0x37;
+  // Metadata summary from the static ROM: name (first @meta line) and
+  // field count, per the Varvara metadata format. inspectRom also
+  // verifies the ;meta #06 DEO2 registration (romInfo.metaOk).
+  const romInfo = inspectRom(asm.romPath);
 
   const maxCycles = options.maxCycles ?? 1_000_000;
   const boot = machine.uxn.evalVector(0x0100, maxCycles);
@@ -345,7 +356,8 @@ export async function uiSim(entryPath, options = {}) {
     idleDrawOps,
     cycles: boot.cycleCount,
     meta: {
-      fields: metaOk ? 1 : 0,
+      name: romInfo.lines?.[0],
+      fields: romInfo.fields?.length ?? 0,
       actualWidth: machine.screen.width,
       actualHeight: machine.screen.height,
     },

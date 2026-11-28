@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+- `uxn_test` now also counts TAP lines a ROM prints to Console/write (0x18) (`1..N`, `ok`, `not ok`, `# diag`), merged with the AgentTest (0xd0) event log, so plain-TAP ROMs report assertions without the AgentTest device.
+- The File device (0xa0/0xb0) now fires its `vector*` after a completed stat, delete, read or write operation (with re-entrancy guarding), per the Varvara device spec.
+- The linter flags `@meta` blocks exceeding 256 bytes in app mode, and `lint()` now returns `{ violations, files, routines }` so `uxn_lint` reports the spec's `OK (N files, M routines checked)` summary.
+- `uxn_ui_sim` metadata summary now includes the ROM name (first `@meta` line) and the metadata field count; `uxn_inspect_rom` extracts icon dimensions (width/height) from 0x83 appicon fields.
+- `dumpCellGrid` normalizes inverted (selected) 8x8 cells to their non-inverted glyph so selection highlighting does not obscure text mapping.
+- `skills/uxn-varvara/SKILL.md` now describes the built-in pure-JS assembler as the default engine instead of the external `uxnasm`.
 - Integration tests that run on the built-in pure-JS assembler no longer skip when the external `uxnasm` toolchain is absent; the vendored opctest conformance suite (all 256 opcodes, lenient and strict modes) now runs in every default environment. Only the byte-identical uxnasm comparison tests still require the external toolchain.
 
 ## [0.1.0] - 2026-11-28

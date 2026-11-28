@@ -305,3 +305,30 @@ test("agent: probe port identifies the device", () => {
   const m = createMachine({});
   assert.equal(m.uxn.dei(0xd1), 0xd0);
 });
+
+test("file: vector fires after a completed read", () => {
+  const m = createMachine({ workDir: SANDBOX_DIR });
+  fs.mkdirSync(SANDBOX_DIR, { recursive: true });
+  fs.writeFileSync(path.join(SANDBOX_DIR, "note.txt"), "hi");
+  // File/vector* at 0x0200: prints 'A' (0x41) to Console/write when fired
+  m.uxn.ram.set([0x80, 0x41, 0x80, 0x18, 0x17, 0x00], 0x0200);
+  m.uxn.dev[0xa0] = 0x02;
+  m.uxn.dev[0xa1] = 0x00;
+  // open note.txt
+  m.uxn.ram.set(Buffer.from("note.txt\0"), 0x0300);
+  m.uxn.dev[0xa8] = 0x03;
+  m.uxn.dev[0xa9] = 0x00;
+  m.file1.deo(0x09, 0);
+  // read 2 bytes into 0x0310
+  m.uxn.dev[0xaa] = 0x00;
+  m.uxn.dev[0xab] = 0x02;
+  m.file1.deo(0x0b, 0x02); // length*
+  m.uxn.dev[0xac] = 0x03;
+  m.uxn.dev[0xad] = 0x10;
+  m.file1.deo(0x0d, 0);
+  const success = (m.uxn.dev[0xa2] << 8) | m.uxn.dev[0xa3];
+  assert.equal(success, 2);
+  // the vector ran exactly once, writing 'A' to stdout
+  assert.deepEqual(m.console.stdout, [0x41]);
+  fs.rmSync(SANDBOX_DIR, { recursive: true, force: true });
+});

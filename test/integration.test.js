@@ -19,16 +19,24 @@ const fixtures = (/** @type {string} */ name) =>
   path.join(here, "fixtures", name);
 
 test("linter: clean fixture passes", async () => {
-  const violations = await lint(fixtures("smoke.tal"));
-  assert.equal(violations.filter((v) => v.severity === "error").length, 0);
+  const result = await lint(fixtures("smoke.tal"));
+  assert.equal(
+    result.violations.filter((v) => v.severity === "error").length,
+    0,
+  );
+  // Counts for the "OK (N files, M routines checked)" summary
+  assert.ok(result.files >= 1);
+  assert.ok(result.routines >= 1);
 });
 
 test("linter: missing stack signature is reported", async () => {
   const bad = fixtures("lint-bad.tal");
   const { writeFileSync } = await import("node:fs");
   writeFileSync(bad, "|0100\n@routine DUP\nBRK\n");
-  const violations = await lint(bad);
-  const hits = violations.filter((v) => v.rule === "MISSING_STACK_SIGNATURE");
+  const result = await lint(bad);
+  const hits = result.violations.filter(
+    (v) => v.rule === "MISSING_STACK_SIGNATURE",
+  );
   assert.equal(hits.length, 1);
   assert.equal(hits[0].severity, "error");
 });
@@ -37,9 +45,9 @@ test("linter: zero-page rewind after |0100 is an error", async () => {
   const bad = fixtures("lint-rewind.tal");
   const { writeFileSync } = await import("node:fs");
   writeFileSync(bad, "|0100\nBRK\n|00 @var $1\n");
-  const violations = await lint(bad);
+  const result = await lint(bad);
   assert.ok(
-    violations.some(
+    result.violations.some(
       (v) => v.rule === "ZERO_PAGE_REWIND" && v.severity === "error",
     ),
   );
@@ -49,19 +57,43 @@ test("linter: app mode checks the metadata header", async () => {
   const bad = fixtures("lint-meta.tal");
   const { writeFileSync } = await import("node:fs");
   writeFileSync(bad, "|0100\n@on-reset ( -> )\nBRK\n");
-  const violations = await lint(bad, { mode: "app" });
-  assert.ok(violations.some((v) => v.rule === "MISSING_METADATA_HEADER"));
+  const result = await lint(bad, { mode: "app" });
+  assert.ok(
+    result.violations.some((v) => v.rule === "MISSING_METADATA_HEADER"),
+  );
   // lib mode does not
-  const libViolations = await lint(bad, { mode: "lib" });
-  assert.ok(!libViolations.some((v) => v.rule === "MISSING_METADATA_HEADER"));
+  const libResult = await lint(bad, { mode: "lib" });
+  assert.ok(
+    !libResult.violations.some((v) => v.rule === "MISSING_METADATA_HEADER"),
+  );
 });
 
 test("linter: ,&label JCN is flagged", async () => {
   const bad = fixtures("lint-jump.tal");
   const { writeFileSync } = await import("node:fs");
   writeFileSync(bad, "|0100\n@main ( -- )\n,&skip JCN\nBRK\n&skip\nBRK\n");
-  const violations = await lint(bad);
-  assert.ok(violations.some((v) => v.rule === "SUSPECT_REL_JUMP"));
+  const result = await lint(bad);
+  assert.ok(result.violations.some((v) => v.rule === "SUSPECT_REL_JUMP"));
+});
+
+test("linter: @meta block over 256 bytes is flagged in app mode", async () => {
+  const bad = fixtures("lint-meta-size.tal");
+  const { writeFileSync } = await import("node:fs");
+  const longLine = "x".repeat(300);
+  writeFileSync(
+    bad,
+    `|0100
+@on-reset ( -> )
+;meta #06 DEO2
+BRK
+@meta 01 "App 0a "${longLine} 00
+`,
+  );
+  const result = await lint(bad, { mode: "app" });
+  const hits = result.violations.filter(
+    (v) => v.rule === "MISSING_METADATA_HEADER" && /256 bytes/.test(v.message),
+  );
+  assert.equal(hits.length, 1);
 });
 
 test("sym parser handles the uxnasm symbol format", () => {
@@ -266,4 +298,62 @@ test("opctest conformance: strict mode faults exactly at the stack-wrap test", a
   );
   assert.ok(stdout.includes("Sentinel: pass"));
   assert.ok(!stdout.includes("fail"), "no test failed before the fault");
+});
+
+test("runTests counts TAP lines printed to Console/write (0x18)", async () => {
+  // A ROM may emit plain TAP output without the AgentTest device.
+  const plain = fixtures("tap-plain.tal");
+  const { writeFileSync } = await import("node:fs");
+  writeFileSync(
+    plain,
+    `|00 @System &vector $2 &expansion $2 &wst $1 &rst $1 &metadata $2 &r $2 &g $2 &b $2 &debug $1 &state $1
+|10 @Console &vector $2 &read $5 &type $1 &write $1 &error $1
+|0100
+@on-reset ( -> )
+	;msg
+&loop
+		LDAk DUP ?&emit
+		POP POP2
+		BRK
+&emit
+		#18 DEO
+		INC2 !&loop
+@msg 6f 6b 20 31 20 2d 20 68 65 6c 6c 6f 0a 6e 6f 74 20 6f 6b 20 32 20 2d 20 62 79 65 0a 00
+`,
+  );
+  const summary = await runTests(plain);
+  assert.equal(summary.assertions, 2);
+  assert.equal(summary.ok, false);
+  assert.ok((summary.failure ?? "").includes("not ok 2"));
+});
+
+test("inspector: extracts icon dimensions from the 0x83 field", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-uxn-rom-"));
+  const romPath = path.join(dir, "meta.rom");
+  // a0 02 00 80 06 37 header, @meta at 0x0200 (rom offset 0x0100):
+  // version 01, text "App\0", one field: 0x83 icon with 24x24
+  const rom = Buffer.alloc(0x0120);
+  rom.set([0xa0, 0x02, 0x00, 0x80, 0x06, 0x37], 0);
+  const base = 0x0100;
+  rom[base] = 0x01;
+  const text = Buffer.from("App\0");
+  rom.set(text, base + 1);
+  let i = base + 1 + text.length;
+  rom[i++] = 0x01; // field count
+  rom[i++] = 0x83;
+  rom[i++] = 24;
+  rom[i++] = 24;
+  fs.writeFileSync(romPath, rom);
+  const { inspectRom } = await import("../src/inspector.js");
+  const info = inspectRom(romPath);
+  assert.equal(info.metaOk, true);
+  assert.deepEqual(info.lines, ["App"]);
+  assert.equal(info.fields?.length, 1);
+  assert.equal(info.fields?.[0]?.tag, 0x83);
+  assert.equal(info.fields?.[0]?.width, 24);
+  assert.equal(info.fields?.[0]?.height, 24);
+  fs.rmSync(dir, { recursive: true, force: true });
 });

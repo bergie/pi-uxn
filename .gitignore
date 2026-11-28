@@ -7,3 +7,5 @@ test/fixtures/lint-jump.tal
 test/fixtures/tap-fail.tal
 test/fixtures/leaky.tal
 test/fixtures/busy.tal
+test/fixtures/lint-meta-size.tal
+test/fixtures/tap-plain.tal

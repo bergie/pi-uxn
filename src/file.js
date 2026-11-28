@@ -32,6 +32,8 @@ export class FileDevice {
     this.offset = 0;
     /** @type {number} */
     this.pendingLength = 0;
+    /** @type {boolean} guards against re-entrant vectors */
+    this.busy = false;
   }
 
   reset() {
@@ -39,11 +41,32 @@ export class FileDevice {
     this.filepath = null;
     this.offset = 0;
     this.pendingLength = 0;
+    this.busy = false;
   }
 
   /** @param {number} port */
   dei(port) {
     return this.uxn.dev[this.pageBase + port];
+  }
+
+  /** File/vector*: 16-bit vector address. */
+  get vector() {
+    return (this.uxn.dev[this.pageBase] << 8) | this.uxn.dev[this.pageBase + 1];
+  }
+
+  /**
+   * Fire the File vector after a completed operation (stat, delete,
+   * read, write), as the Varvara spec requires. Re-entrant calls (a
+   * vector performing further file operations) are suppressed.
+   */
+  fireVector() {
+    if (this.busy || !this.vector) return;
+    this.busy = true;
+    try {
+      this.uxn.evalVector(this.vector);
+    } finally {
+      this.busy = false;
+    }
   }
 
   /**
@@ -62,9 +85,11 @@ export class FileDevice {
     switch (port) {
       case 0x05: // stat* (DEO2 high byte written to 0x04, low to 0x05)
         poke16(0x02, this.doStat(peek16(0x04), peek16(0x0b)));
+        this.fireVector();
         break;
       case 0x06: // delete
         poke16(0x02, this.doDelete());
+        this.fireVector();
         break;
       case 0x09: // name* (DEO2)
         this.doOpen(peek16(0x08));
@@ -75,12 +100,14 @@ export class FileDevice {
         break;
       case 0x0d: // read* (DEO2)
         poke16(0x02, this.doRead(peek16(0x0c), this.pendingLength));
+        this.fireVector();
         break;
       case 0x0f: // write* (DEO2)
         poke16(
           0x02,
           this.doWrite(peek16(0x0e), this.pendingLength, dev[base + 0x07]),
         );
+        this.fireVector();
         break;
     }
   }
