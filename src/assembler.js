@@ -6,6 +6,7 @@
  * contract so a pure-JS assembler can replace it in Stage 2 with zero
  * API changes.
  */
+import { assembleTal } from "./uxntal.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import * as fs from "node:fs";
@@ -118,12 +119,36 @@ export function parseAssemblerErrors(stderr, entryPath) {
 }
 
 /**
- * Assemble a .tal file with uxnasm.
+ * Assemble a .tal file. Default engine is the built-in pure-JS assembler
+ * (no toolchain needed); `engine: 'uxnasm'` delegates to the external
+ * binary. Both produce the same result shape and, for well-formed input,
+ * byte-identical ROM and .sym output.
  * @param {string} entryPath
- * @param {{uxnasmPath?: string, outPath?: string}} [options]
+ * @param {{engine?: 'js' | 'uxnasm', uxnasmPath?: string, outPath?: string}} [options]
  * @returns {Promise<AssembleResult>}
  */
 export async function assemble(entryPath, options = {}) {
+  const engine = options.engine ?? "js";
+  const romPath =
+    options.outPath ??
+    path.join(
+      os.tmpdir(),
+      `pi-uxn-${path.basename(entryPath, ".tal")}-${process.pid}.rom`,
+    );
+  if (engine === "js") {
+    const result = assembleTal(entryPath, {
+      romPath,
+      symPath: romPath + ".sym",
+    });
+    if (!result.ok) return { ok: false, errors: result.errors };
+    return {
+      ok: true,
+      romPath,
+      romBytes: result.romBytes,
+      symbols: result.symbols,
+      errors: [],
+    };
+  }
   const assembler = findUxnasm(options.uxnasmPath);
   if (!assembler) {
     return {
@@ -138,12 +163,6 @@ export async function assemble(entryPath, options = {}) {
       ],
     };
   }
-  const romPath =
-    options.outPath ??
-    path.join(
-      os.tmpdir(),
-      `pi-uxn-${path.basename(entryPath, ".tal")}-${process.pid}.rom`,
-    );
   const absEntry = path.resolve(entryPath);
   /** @type {AssembleError[]} */
   let errors = [];
