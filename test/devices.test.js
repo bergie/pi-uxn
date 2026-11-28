@@ -9,6 +9,11 @@ import assert from "node:assert/strict";
 import { createMachine } from "../src/devices.js";
 import { fnv1a64 } from "../src/screen.js";
 import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+const SANDBOX_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "tmp-uxn-"));
+const SANDBOX_DIR = path.join(SANDBOX_ROOT, "sandbox");
 
 test("screen: pixel plot and quadrant fill", () => {
   const m = createMachine({ width: 64, height: 32 });
@@ -204,12 +209,8 @@ test("datetime: deterministic clock", () => {
 });
 
 test("file: sandbox rejects path traversal", () => {
-  const m = createMachine({
-    workDir: "/data/data/com.termux/files/home/tmp-uxn/sandbox",
-  });
-  fs.mkdirSync("/data/data/com.termux/files/home/tmp-uxn/sandbox", {
-    recursive: true,
-  });
+  const m = createMachine({ workDir: SANDBOX_DIR });
+  fs.mkdirSync(SANDBOX_DIR, { recursive: true });
   // write ../escape via name port
   const name = "../escape.txt";
   const bytes = Buffer.from(name + "\0");
@@ -225,18 +226,12 @@ test("file: sandbox rejects path traversal", () => {
   m.file1.deo(0x0f, 0x78);
   const success = (m.uxn.dev[0xa2] << 8) | m.uxn.dev[0xa3];
   assert.equal(success, 0);
-  assert.ok(
-    !fs.existsSync("/data/data/com.termux/files/home/tmp-uxn/escape.txt"),
-  );
+  assert.ok(!fs.existsSync(path.join(SANDBOX_ROOT, "escape.txt")));
 });
 
 test("file: write and read back within the sandbox", () => {
-  const m = createMachine({
-    workDir: "/data/data/com.termux/files/home/tmp-uxn/sandbox",
-  });
-  fs.mkdirSync("/data/data/com.termux/files/home/tmp-uxn/sandbox", {
-    recursive: true,
-  });
+  const m = createMachine({ workDir: SANDBOX_DIR });
+  fs.mkdirSync(SANDBOX_DIR, { recursive: true });
   // name = note.txt
   m.uxn.ram.set(Buffer.from("note.txt\0"), 0x0300);
   m.uxn.dev[0xa8] = 0x03;
@@ -267,10 +262,7 @@ test("file: write and read back within the sandbox", () => {
   assert.equal(success, 2);
   assert.equal(m.uxn.ram[0x0330], 0x68);
   assert.equal(m.uxn.ram[0x0331], 0x69);
-  fs.rmSync("/data/data/com.termux/files/home/tmp-uxn/sandbox", {
-    recursive: true,
-    force: true,
-  });
+  fs.rmSync(SANDBOX_DIR, { recursive: true, force: true });
 });
 
 test("agent: plan/assert/done TAP flow", () => {
