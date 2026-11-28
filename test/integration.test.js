@@ -2,21 +2,21 @@
 // @ts-check
 /**
  * End-to-end integration: lint -> assemble -> headless TAP run and
- * UI simulation, against the fixture ROMs. Tests that need the
- * external uxnasm toolchain skip gracefully when it is absent.
+ * UI simulation, against the fixture ROMs. Everything here runs on the
+ * built-in pure-JS assembler; only the byte-identical comparison tests
+ * in uxntal.test.js need the external uxnasm toolchain.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as path from "node:path";
 import * as url from "node:url";
 import { lint } from "../src/linter.js";
-import { parseSym, findUxnasm, assemble } from "../src/assembler.js";
+import { parseSym, assemble } from "../src/assembler.js";
 import { runTests, uiSim, parseTap } from "../src/runner.js";
 
 const here = path.dirname(url.fileURLToPath(import.meta.url));
 const fixtures = (/** @type {string} */ name) =>
   path.join(here, "fixtures", name);
-const hasUxnasm = findUxnasm() !== null;
 
 test("linter: clean fixture passes", async () => {
   const violations = await lint(fixtures("smoke.tal"));
@@ -95,9 +95,7 @@ test("TAP line parser", () => {
   assert.deepEqual(tap.diags, ["# diag"]);
 });
 
-test("runTests executes the smoke fixture with AgentTest", {
-  skip: !hasUxnasm && "uxnasm not installed",
-}, async () => {
+test("runTests executes the smoke fixture with AgentTest", async () => {
   const summary = await runTests(fixtures("smoke.tal"));
   assert.equal(summary.ok, true);
   assert.equal(summary.assertions, 2);
@@ -105,9 +103,7 @@ test("runTests executes the smoke fixture with AgentTest", {
   assert.ok((summary.cycles ?? 0) > 0);
 });
 
-test("runTests reports failing assertions with details", {
-  skip: !hasUxnasm && "uxnasm not installed",
-}, async () => {
+test("runTests reports failing assertions with details", async () => {
   const failing = fixtures("tap-fail.tal");
   const { writeFileSync } = await import("node:fs");
   writeFileSync(
@@ -132,9 +128,7 @@ BRK
   assert.ok((summary.failure ?? "").includes("not ok"));
 });
 
-test("runTests catches a real stack bug", {
-  skip: !hasUxnasm && "uxnasm not installed",
-}, async () => {
+test("runTests catches a real stack bug", async () => {
   const leaky = fixtures("leaky.tal");
   const { writeFileSync } = await import("node:fs");
   // pushes two bytes then BRK: BRK restores, but the subroutine leaks:
@@ -160,9 +154,7 @@ test("runTests catches a real stack bug", {
     );
 });
 
-test("uiSim boots a screen fixture and reports the grid", {
-  skip: !hasUxnasm && "uxnasm not installed",
-}, async () => {
+test("uiSim boots a screen fixture and reports the grid", async () => {
   const result = await uiSim(fixtures("screen.tal"), {});
   assert.equal(result.ok, true);
   assert.equal(result.meta?.actualWidth, 320);
@@ -172,9 +164,7 @@ test("uiSim boots a screen fixture and reports the grid", {
   assert.equal(result.idleDrawOps, 0);
 });
 
-test("uiSim flags a redraw-happy ROM", {
-  skip: !hasUxnasm && "uxnasm not installed",
-}, async () => {
+test("uiSim flags a redraw-happy ROM", async () => {
   const busy = fixtures("busy.tal");
   const { writeFileSync } = await import("node:fs");
   writeFileSync(
@@ -197,9 +187,7 @@ test("uiSim flags a redraw-happy ROM", {
   assert.ok((result.idleDrawOps ?? 0) > 0);
 });
 
-test("opctest conformance: official opcode suite passes in lenient mode", {
-  skip: !hasUxnasm && "uxnasm not installed",
-}, async () => {
+test("opctest conformance: official opcode suite passes in lenient mode", async () => {
   // The official 54K opcode tester (wiki.xxiivv.com/etc/opctest.tal.txt):
   // sweeps all 256 opcode forms, verifies stack/RAM/PC/zero-page/device
   // wrap-around and the sentinel. Runs with strict disabled, because the
@@ -254,9 +242,7 @@ test("opctest conformance: official opcode suite passes in lenient mode", {
   );
 });
 
-test("opctest conformance: strict mode faults exactly at the stack-wrap test", {
-  skip: !hasUxnasm && "uxnasm not installed",
-}, async () => {
+test("opctest conformance: strict mode faults exactly at the stack-wrap test", async () => {
   // Documents the deliberate divergence: the harness traps on the suite's
   // intentional stack underflow (Stk-wrap) instead of wrapping silently.
   const { createMachine } = await import("../src/devices.js");
