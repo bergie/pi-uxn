@@ -18,6 +18,10 @@
       "./index.js"
     ]
   },
+  "repository": {
+    "type": "git",
+    "url": "git://github.com/bergie/pi-uxn.git"
+  },
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
     "check": "tsc --noEmit",
