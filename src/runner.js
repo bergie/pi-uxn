@@ -246,6 +246,7 @@ function nonZeroZeroPage(uxn) {
  * @property {number} [idleDrawOps]
  * @property {number} [cycles]
  * @property {{name?: string, fields: number, actualWidth: number, actualHeight: number}} [meta]
+ * @property {string[]} [metaWarnings] - metadata validation errors and warnings
  * @property {number} [pngBytes]
  */
 
@@ -277,9 +278,9 @@ export async function uiSim(entryPath, options = {}) {
   const rom = (await import("node:fs")).readFileSync(asm.romPath);
   machine.loadRom(new Uint8Array(rom));
 
-  // Metadata summary from the static ROM: name (first @meta line) and
-  // field count, per the Varvara metadata format. inspectRom also
-  // verifies the ;meta #06 DEO2 registration (romInfo.metaOk).
+  // Metadata summary from the static ROM: name (first @meta line),
+  // field count and validation warnings, per the Varvara metadata
+  // format (wiki.xxiivv.com/site/metadata).
   const romInfo = inspectRom(asm.romPath);
 
   const maxCycles = options.maxCycles ?? 1_000_000;
@@ -362,6 +363,11 @@ export async function uiSim(entryPath, options = {}) {
       actualHeight: machine.screen.height,
     },
   };
+  const metaIssues = [
+    .../** @type {string[]} */ (romInfo.validation.errors),
+    ...romInfo.validation.warnings,
+  ];
+  if (metaIssues.length > 0) out.metaWarnings = metaIssues;
   if (machine.uxn.exitRequest > 0) {
     out.failure = `ROM exited with code ${machine.uxn.exitRequest}`;
     out.ok = false;

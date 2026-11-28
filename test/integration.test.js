@@ -8,11 +8,14 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import * as url from "node:url";
 import { lint } from "../src/linter.js";
 import { parseSym, assemble } from "../src/assembler.js";
 import { runTests, uiSim, parseTap } from "../src/runner.js";
+import { inspectRom } from "../src/inspector.js";
 
 const here = path.dirname(url.fileURLToPath(import.meta.url));
 const fixtures = (/** @type {string} */ name) =>
@@ -327,33 +330,105 @@ test("runTests counts TAP lines printed to Console/write (0x18)", async () => {
   assert.ok((summary.failure ?? "").includes("not ok 2"));
 });
 
-test("inspector: extracts icon dimensions from the 0x83 field", async () => {
-  const fs = await import("node:fs");
-  const os = await import("node:os");
-  const path = await import("node:path");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-uxn-rom-"));
-  const romPath = path.join(dir, "meta.rom");
-  // a0 02 00 80 06 37 header, @meta at 0x0200 (rom offset 0x0100):
-  // version 01, text "App\0", one field: 0x83 icon with 24x24
-  const rom = Buffer.alloc(0x0120);
-  rom.set([0xa0, 0x02, 0x00, 0x80, 0x06, 0x37], 0);
-  const base = 0x0100;
-  rom[base] = 0x01;
-  const text = Buffer.from("App\0");
-  rom.set(text, base + 1);
-  let i = base + 1 + text.length;
-  rom[i++] = 0x01; // field count
-  rom[i++] = 0x83;
-  rom[i++] = 24;
-  rom[i++] = 24;
-  fs.writeFileSync(romPath, rom);
-  const { inspectRom } = await import("../src/inspector.js");
-  const info = inspectRom(romPath);
+test("inspector: validates a well-formed metadata block", () => {
+  const info = buildMetaRom(
+    [
+      { tag: 0x56, payload: [0x00, 0x50] },
+      { tag: 0x83, payload: [0x03, 0x00] },
+    ],
+    { padTo: 0x0400, iconAddr: 0x0300 },
+  );
   assert.equal(info.metaOk, true);
   assert.deepEqual(info.lines, ["App"]);
-  assert.equal(info.fields?.length, 1);
-  assert.equal(info.fields?.[0]?.tag, 0x83);
-  assert.equal(info.fields?.[0]?.width, 24);
-  assert.equal(info.fields?.[0]?.height, 24);
-  fs.rmSync(dir, { recursive: true, force: true });
+  assert.equal(info.version, 0x00);
+  assert.equal(info.size, 1 + 4 + 1 + 6);
+  assert.equal(info.fields?.length, 2);
+  assert.equal(info.fields?.[0]?.tag, 0x56);
+  assert.equal(info.fields?.[0]?.name, "varvara-version");
+  assert.equal(info.fields?.[0]?.value, 0x0050);
+  assert.equal(info.fields?.[1]?.name, "appicon-24x24");
+  assert.equal(info.validation.ok, true);
+  assert.equal(info.validation.errors.length, 0);
+  assert.equal(info.validation.warnings.length, 0);
 });
+
+test("inspector: rejects a rom without the metadata header", () => {
+  const romPath = writeMetaRom(Buffer.alloc(0x20));
+  const info = inspectRom(romPath);
+  assert.equal(info.metaOk, false);
+  assert.equal(info.validation.ok, false);
+  assert.ok(info.validation.errors.some((e) => e.includes("a0 hblb 80 06 37")));
+});
+
+test("inspector: rejects truncated fields and over-256 metadata", () => {
+  // one field declared but the value short missing from the file
+  const truncated = buildMetaRom([{ tag: 0x56, payload: [0x00] }], {
+    rawLastField: true,
+  });
+  assert.equal(truncated.validation.ok, false);
+  assert.ok(truncated.validation.errors.some((e) => e.includes("truncated")));
+  // over-256 bytes: a very long description
+  const big = buildMetaRom([], { textLines: ["App", "x".repeat(300)] });
+  assert.equal(big.validation.ok, false);
+  assert.ok(big.validation.errors.some((e) => e.includes("256 bytes")));
+});
+
+test("inspector: warns on non-zero version and out-of-rom pointers", () => {
+  const info = buildMetaRom([{ tag: 0x83, payload: [0x00, 0x10] }], {
+    version: 0x01,
+  });
+  assert.ok(info.validation.warnings.some((w) => w.includes("version")));
+  assert.ok(
+    info.validation.warnings.some((w) => w.includes("outside the rom body")),
+  );
+  assert.equal(info.validation.ok, true); // warnings, not errors
+});
+
+/**
+ * Build a synthetic rom with a metadata block for inspector tests.
+ * @param {Array<{tag: number, payload: number[]}>} fields
+ * @param {{version?: number, textLines?: string[], rawLastField?: boolean, padTo?: number, iconAddr?: number}} [options]
+ * @returns {import('../src/inspector.js').RomInfo}
+ */
+function buildMetaRom(fields, options = {}) {
+  const version = options.version ?? 0x00;
+  const textLines = options.textLines ?? ["App"];
+  const rom = Buffer.alloc(options.padTo ?? 0x0300);
+  rom.set([0xa0, 0x02, 0x00, 0x80, 0x06, 0x37], 0);
+  // metadata at 0x0200 -> rom offset 0x0100
+  let i = 0x0100;
+  rom[i++] = version;
+  for (const line of textLines) {
+    const bytes = Buffer.from(line + "\0");
+    rom.set(bytes, i);
+    i += bytes.length;
+  }
+  if (fields.length > 0 || !options.rawLastField) {
+    rom[i++] = fields.length;
+    for (const [index, field] of fields.entries()) {
+      rom[i++] = field.tag;
+      if (index === fields.length - 1 && options.rawLastField) break;
+      rom[i++] = field.payload[0];
+      rom[i++] = field.payload[1];
+    }
+  }
+  if (options.iconAddr !== undefined) {
+    // 24x24 1bpp chr icon: 24 rows x 3 bytes
+    rom.set(Buffer.alloc(72, 0xff), options.iconAddr - 0x0100);
+  }
+  // Without an explicit padTo, the file ends at the metadata body so
+  // truncated-field cases really hit the end of file.
+  return inspectRom(writeMetaRom(rom.subarray(0, options.padTo ?? i)));
+}
+
+/**
+ * Write a rom image to a temp file and return its path.
+ * @param {Buffer} rom
+ * @returns {string}
+ */
+function writeMetaRom(rom) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-uxn-rom-"));
+  const romPath = path.join(dir, "meta.rom");
+  fs.writeFileSync(romPath, rom);
+  return romPath;
+}

@@ -37,15 +37,6 @@ function formatLint(violations) {
     .join("\n");
 }
 
-/**
- * Compose the text body of a tool result.
- * @param {Record<string, unknown>} payload
- * @returns {Array<{type: 'text', text: string}>}
- */
-function textResult(payload) {
-  return [{ type: "text", text: JSON.stringify(payload, null, 2) }];
-}
-
 /** @param {ExtensionAPI} pi */
 export default function (pi) {
   pi.registerTool({
@@ -240,6 +231,8 @@ export default function (pi) {
         `fields: ${result.meta?.fields ?? 0}`,
         `size: ${result.meta?.actualWidth}x${result.meta?.actualHeight} grid: ${shown[0]?.length ?? 0}x${shown.length} idleDrawOps: ${result.idleDrawOps ?? 0}${(result.idleDrawOps ?? 0) > 0 ? " (WARNING: ROM redraws while idle)" : ""}`,
       );
+      for (const warning of result.metaWarnings ?? [])
+        lines.push(`meta: ${warning}`);
       lines.push("+" + "-".repeat(shown[0]?.length ?? 0) + "+");
       for (const row of shown) lines.push(`|${row}|`);
       lines.push("+" + "-".repeat(shown[0]?.length ?? 0) + "+");
@@ -266,7 +259,21 @@ export default function (pi) {
       /** @type {any} */ params,
     ) {
       const result = inspectRom(params.romPath);
-      return { content: textResult(result), details: result };
+      const lines = [
+        `meta: ${result.metaOk ? "registered" : "NOT registered"} (${result.validation.ok ? "valid" : "INVALID"}, ${result.size ?? 0} bytes)`,
+        ...result.validation.errors.map((e) => `error: ${e}`),
+        ...result.validation.warnings.map((w) => `warning: ${w}`),
+      ];
+      if (result.lines) lines.push(`text: ${result.lines.join(" / ")}`);
+      if (result.fields)
+        for (const f of result.fields)
+          lines.push(
+            `field ${f.tag.toString(16).padStart(2, "0")}${f.name ? ` (${f.name})` : ""}: 0x${f.value.toString(16).padStart(4, "0")}`,
+          );
+      return {
+        content: [{ type: "text", text: lines.join("\n") }],
+        details: result,
+      };
     },
   });
 
