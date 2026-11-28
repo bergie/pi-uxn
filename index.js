@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: EUPL-1.2
+// @ts-check
+/**
+ * pi-uxn — Pi extension entrypoint.
+ *
+ * Registers four agent tools (uxn_lint, uxn_test, uxn_ui_sim,
+ * uxn_inspect_rom), contributes the uxn-varvara skill, and adds a
+ * file-save hook that checks *.tal modules and runs test ROMs the
+ * moment they are written.
+ */
+import { Type } from 'typebox';
+import { lint } from './src/linter.js';
+import { runTests, uiSim, lintPass } from './src/runner.js';
+import { inspectRom } from './src/inspector.js';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+/**
+ * Minimal structural type for the Pi extension API surface we use.
+ * @typedef {Object} ExtensionAPI
+ * @property {(tool: {name: string, label: string, description: string, parameters: Object, execute: (toolCallId: string, params: any, signal?: AbortSignal, onUpdate?: (d: unknown) => void, ctx?: unknown) => Promise<{content: Array<{type: string, text: string}>, details?: Object}>}) => void} registerTool
+ * @property {(name: string, options: Object) => void} [registerCommand]
+ * @property {(event: string, handler: (event: any, ctx: any) => Promise<any> | any) => void} on
+ */
+
+/**
+ * Format a lint result compactly.
+ * @param {Awaited<ReturnType<typeof lint>>} violations
+ * @returns {string}
+ */
+function formatLint(violations) {
+	if (violations.length === 0) return 'OK';
+	return violations.map((v) => `${v.file}:${v.line} [${v.rule}] ${v.message}`).join('\n');
+}
+
+/**
+ * Compose the text body of a tool result.
+ * @param {Record<string, unknown>} payload
+ * @returns {Array<{type: 'text', text: string}>}
+ */
+function textResult(payload) {
+	return [{ type: 'text', text: JSON.stringify(payload, null, 2) }];
+}
+
+/** @param {ExtensionAPI} pi */
+export default function (pi) {
+	pi.registerTool({
+		name: 'uxn_lint',
+		label: 'Uxn Lint',
+		description: 'Statically lint a .tal file and its ~include tree: stack signatures, zero-page placement, metadata header, module size, suspicious jumps. Run this before assembling.',
+		parameters: Type.Object({
+			entryFile: Type.String({ description: 'Path to the entry .tal file' }),
+			mode: Type.Optional(Type.Union([
+				Type.Literal('app'),
+				Type.Literal('lib'),
+			], { description: "'app' also checks the Varvara metadata header (default: lib)" })),
+		}),
+		async execute(/** @type {string} */ _toolCallId, /** @type {any} */ params) {
+			const violations = await lint(params.entryFile, { mode: params.mode ?? 'lib' });
+			const errors = violations.filter((v) => v.severity === 'error').length;
+			return {
+				content: [{
+					type: 'text',
+					text: violations.length === 0
+						? `OK (${errors === 0 ? 'no errors' : `${errors} errors`})`
+						: formatLint(violations),
+				}],
+				details: { violations, errorCount: errors },
+			};
+		},
+	});
+
+	pi.registerTool({
+		name: 'uxn_test',
+		label: 'Uxn Test',
+		description: 'Lint, assemble (uxnasm) and headlessly execute a .tal test ROM. Captures AgentTest (0xd0) TAP assertions, stack-leak checks (tap-mark/tap-check) and memory snapshots. On failure returns the exact fault with resolved symbol, stack dumps and zero page. Use with the tal tap.tal library.',
+		parameters: Type.Object({
+			entryFile: Type.String({ description: 'Path to the test .tal file' }),
+			workDir: Type.Optional(Type.String({ description: 'Sandbox root for the File device (default: cwd)' })),
+			maxCycles: Type.Optional(Type.Number({ description: 'Cycle budget per vector (default 1000000)' })),
+		}),
+		async execute(/** @type {string} */ _toolCallId, /** @type {any} */ params) {
+			const summary = await runTests(params.entryFile, {
+				workDir: params.workDir,
+				maxCycles: params.maxCycles,
+			});
+			/** @type {Record<string, unknown>} */
+			const payload = {
+				ok: summary.ok,
+				assertions: summary.assertions ?? 0,
+				stackLeaks: summary.stackLeaks ?? 0,
+				cycles: summary.cycles ?? 0,
+			};
+			if (summary.failure) payload.failure = summary.failure;
+			if (summary.stdout) payload.stdout = summary.stdout;
+			if (summary.stderr) payload.stderr = summary.stderr;
+			if (summary.snapshots) payload.snapshots = summary.snapshots;
+			if (summary.lintBlock) payload.lint = summary.lintBlock;
+			const parts = [`${summary.ok ? 'PASS' : 'FAIL'}: ${payload.assertions} assertions, ${payload.stackLeaks} stack leaks, ${Number(payload.cycles).toLocaleString('en-US')} cycles`];
+			if (summary.failure) parts.push(summary.failure);
+			if (summary.stdout) parts.push(`stdout:\n${summary.stdout}`);
+			if (summary.stderr) parts.push(`stderr:\n${summary.stderr}`);
+			for (const s of summary.snapshots ?? []) parts.push(s);
+			if (summary.lintBlock) parts.push(`lint:\n${summary.lintBlock}`);
+			return {
+				content: [{ type: 'text', text: parts.join('\n\n') }],
+				details: payload,
+			};
+		},
+	});
+
+	pi.registerTool({
+		name: 'uxn_ui_sim',
+		label: 'Uxn UI Sim',
+		description: 'Assemble and run a screen ROM headlessly: replays key/mouse/frame events, returns the 320x240 screen as a framed 40x30 character grid (8x8 cell hashing against the ROM font), plus idle-redraw metrics. Optional PNG screenshot. No vision model needed.',
+		parameters: Type.Object({
+			entryFile: Type.String({ description: 'Path to the .tal file' }),
+			width: Type.Optional(Type.Number({ description: 'Requested screen width (default 320)' })),
+			height: Type.Optional(Type.Number({ description: 'Requested screen height (default 240)' })),
+			lockSize: Type.Optional(Type.Boolean({ description: 'Treat as fixed hardware screen; refuse ROM resize writes (default true)' })),
+			events: Type.Optional(Type.Array(Type.Union([
+				Type.Object({ type: Type.Literal('key'), char: Type.Optional(Type.String()), key: Type.Optional(Type.Number()), button: Type.Optional(Type.Number()) }),
+				Type.Object({ type: Type.Literal('mouse'), x: Type.Number(), y: Type.Number(), state: Type.Optional(Type.Number()) }),
+				Type.Object({ type: Type.Literal('resize'), width: Type.Number(), height: Type.Number() }),
+				Type.Object({ type: Type.Literal('frames'), count: Type.Optional(Type.Number()) }),
+			]), { description: 'Scripted input events replayed in order' })),
+			fontSymbol: Type.Optional(Type.String({ description: '.sym label of the 8x8 font table for text grid mapping (auto-discovered when omitted)' })),
+			themeHex: Type.Optional(Type.String({ description: '12-char hex theme (6 bytes) for the PNG export' })),
+			monochrome: Type.Optional(Type.Boolean({ description: 'Evaluate 2-tone legibility in the PNG export (colors 0,2 black; 1,3 white)' })),
+			pngOutPath: Type.Optional(Type.String({ description: 'Write a PNG screenshot here' })),
+			workDir: Type.Optional(Type.String({ description: 'Sandbox root for the File device' })),
+		}),
+		async execute(/** @type {string} */ _toolCallId, /** @type {any} */ params) {
+			const result = await uiSim(params.entryFile, {
+				width: params.width,
+				height: params.height,
+				lockSize: params.lockSize,
+				events: params.events,
+				fontSymbol: params.fontSymbol,
+				themeHex: params.themeHex,
+				monochrome: params.monochrome,
+				pngOutPath: params.pngOutPath,
+				workDir: params.workDir,
+			});
+			if (!result.ok && !result.grid) {
+				return { content: [{ type: 'text', text: result.failure ?? 'simulation failed' }], details: result };
+			}
+			const w = Math.floor((params.width ?? 320) / 8);
+			const shown = result.grid ?? [];
+			const lines = [
+				`size: ${result.meta?.actualWidth}x${result.meta?.actualHeight} grid: ${shown[0]?.length ?? 0}x${shown.length} idleDrawOps: ${result.idleDrawOps ?? 0}${(result.idleDrawOps ?? 0) > 0 ? ' (WARNING: ROM redraws while idle)' : ''}`,
+			];
+			lines.push('+' + '-'.repeat(shown[0]?.length ?? 0) + '+');
+			for (const row of shown) lines.push(`|${row}|`);
+			lines.push('+' + '-'.repeat(shown[0]?.length ?? 0) + '+');
+			if (result.failure) lines.push(result.failure);
+			if (result.pngBytes) lines.push(`png: ${params.pngOutPath} (${result.pngBytes} bytes)`);
+			return {
+				content: [{ type: 'text', text: lines.join('\n') }],
+				details: { ...result, grid: undefined },
+			};
+		},
+	});
+
+	pi.registerTool({
+		name: 'uxn_inspect_rom',
+		label: 'Uxn Inspect ROM',
+		description: 'Parse an assembled .rom file without running it: validate the metadata header signature (a0 hb lb 80 06 37), extract the @meta text lines, version byte and field tags (56 Varvara version, 83 icon, a0 manifest, f0 muxn).',
+		parameters: Type.Object({
+			romPath: Type.String({ description: 'Path to the .rom file' }),
+		}),
+		async execute(/** @type {string} */ _toolCallId, /** @type {any} */ params) {
+			const result = inspectRom(params.romPath);
+			return { content: textResult(result), details: result };
+		},
+	});
+
+	// Contribute the uxn-varvara skill
+	pi.on('resources_discover', async (/** @type {unknown} */ _event, /** @type {unknown} */ _ctx) => {
+		return { skillPaths: [path.join(here, 'skills')] };
+	});
+
+	// File-save hook: *.tal edits get immediate lint/assembly feedback;
+	// *-test.tal edits get a full headless test run.
+	pi.on('tool_result', async (/** @type {{toolName: string, input?: {path?: string}, content: Array<{type: string, text: string}>}} */ event) => {
+		if (event.toolName !== 'write' && event.toolName !== 'edit') return;
+		const input = /** @type {{path?: string} | undefined} */ (event.input);
+		const filePath = input?.path;
+		if (!filePath || !filePath.endsWith('.tal')) return;
+		if (filePath.endsWith('-test.tal')) {
+			try {
+				const summary = await runTests(filePath);
+				const text = [
+					`${summary.ok ? 'PASS' : 'FAIL'}: ${summary.assertions ?? 0} assertions, ${summary.stackLeaks ?? 0} stack leaks, ${(summary.cycles ?? 0).toLocaleString('en-US')} cycles`,
+					summary.failure ?? '',
+					summary.stdout ?? '',
+					summary.lintBlock ?? '',
+				].filter(Boolean).join('\n');
+				return { content: [...event.content, { type: 'text', text: `\n--- uxn_test on ${path.basename(filePath)} ---\n${text}` }] };
+			} catch (err) {
+				return { content: [...event.content, { type: 'text', text: `\n--- uxn_test failed to run: ${String(err)}` }] };
+			}
+		}
+		try {
+			const lintResult = await lintPass(filePath);
+			const errors = lintResult.fatal ? lintResult.report : '';
+			let asmNote = '';
+			if (!lintResult.fatal) {
+				const { assemble } = await import('./src/assembler.js');
+				const asm = await assemble(filePath);
+				asmNote = asm.ok ? `assembles: ${asm.romBytes} bytes` : 'assembly failed:\n' + (asm.errors ?? []).map((e) => `${e.file}:${e.line} ${e.message}`).join('\n');
+			}
+			const text = [
+				`--- uxn check on ${path.basename(filePath)} ---`,
+				errors,
+				asmNote,
+			].filter(Boolean).join('\n');
+			return { content: [...event.content, { type: 'text', text }] };
+		} catch (err) {
+			return { content: [...event.content, { type: 'text', text: `\n--- uxn check failed: ${String(err)}` }] };
+		}
+	});
+}

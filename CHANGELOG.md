@@ -1,0 +1,15 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+## [Unreleased]
+
+- Initial implementation of the pi-uxn harness: pure-JS Uxn CPU core (all 256 opcode forms with fault capture for stack underflow/overflow and cycle exhaustion), pluggable 16-port Varvara device bus with System, Console, Screen, Controller, Mouse, File, Datetime and the reserved AgentTest (0xd0) device.
+- Screen device: dual-layer framebuffer, 1bpp/2bpp sprite blender with auto-advance, dirty/draw metrics, 8x8 cell grid extraction via 64-bit FNV-1a glyph hashing, and a zero-dependency indexed PNG encoder.
+- File device: sandboxed to a configured workDir with chunked reads, Varvara-format directory listings and stat detail characters.
+- AgentTest device (0xd0): TAP plan/assert events, stack mark/check leak detection, memory snapshots, and a probe port for dual-mode `tal/tap.tal`.
+- Stage 1 assembler wrapper around external `uxnasm` with `.sym` symbol parsing; static Uxntal linter (stack signatures, zero-page rewinds, metadata header, module size, suspect jumps).
+- Pi extension `index.js` registering `uxn_lint`, `uxn_test`, `uxn_ui_sim` and `uxn_inspect_rom` tools, the `uxn-varvara` skill, and a `*.tal` file-save hook that runs lint/assembly checks (and full tests for `*-test.tal`) automatically.
+- Reusable `tal/tap.tal` TAP library (classic Uxntal, dual-mode) and `tal/manifest.tal` metadata template.
+- node:test suites for the CPU core, devices and end-to-end integration; verified against the reference uxncli toolchain with the tally calculator ROM (byte-identical console output).
+- Corrections after cross-checking against the live Varvara wiki, the vendored uxn2 core and tally's own expansion record: System/expansion bank fields are 16-bit page numbers (not single bytes), and Screen/auto in pixel mode advances x on bit 0 and y on bit 1 (swapped relative to sprite mode, matching uxnemu/uxn5).

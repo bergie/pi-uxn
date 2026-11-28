@@ -1,0 +1,41 @@
+( SPDX-License-Identifier: EUPL-1.2 )
+( screen fixture: draws a text banner and a box, registers metadata )
+
+|00 @System &vector $2 &expansion $2 &wst $1 &rst $1 &metadata $2 &r $2 &g $2 &b $2 &debug $1 &state $1
+|10 @Console &vector $2 &read $5 &type $1 &write $1 &error $1
+|20 @Screen &vector $2 &width $2 &height $2 &auto $1 &pad $1 &x $2 &y $2 &addr $2 &pixel $1 &sprite $1
+|80 @Controller &vector $2 &button $1 &key $1
+
+|0100
+@on-reset ( -> )
+	;meta #06 DEO2
+	( theme: dark background, light text )
+	#0f0f .System/r DEO2
+	#0f0f .System/g DEO2
+	#0f0f .System/b DEO2
+	;on-screen .Screen/vector DEO2
+	( fill background color 2 )
+	#0100 .Screen/auto DEO
+	#0000 .Screen/x DEO2
+	#0000 .Screen/y DEO2
+	#82 .Screen/pixel DEO
+	( draw a title glyph row: the letter H twice via sprite )
+	#0028 .Screen/x DEO2
+	#0028 .Screen/y DEO2
+	;font-h .Screen/addr DEO2
+	#41 .Screen/sprite DEO ( 1bpp fg blend 1 )
+	#0108 .Screen/x DEO2
+	;font-h .Screen/addr DEO2
+	#41 .Screen/sprite DEO
+	BRK
+
+@on-screen ( -> )
+	BRK
+
+@font-h 18 18 18 18 3c 3c 18 18
+@font-x ff 81 81 81 81 81 81 ff
+
+@meta 00
+	"Fixture 0a "screen 00
+	01
+	56 0050

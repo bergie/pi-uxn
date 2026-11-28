@@ -1,0 +1,9 @@
+node_modules/
+*.log
+test/fixtures/lint-bad.tal
+test/fixtures/lint-rewind.tal
+test/fixtures/lint-meta.tal
+test/fixtures/lint-jump.tal
+test/fixtures/tap-fail.tal
+test/fixtures/leaky.tal
+test/fixtures/busy.tal

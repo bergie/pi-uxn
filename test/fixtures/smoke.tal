@@ -1,0 +1,24 @@
+( smoke test rom: uses tap library via pi-uxn harness )
+|00 @System &vector $2 &expansion $2 &wst $1 &rst $1 &metadata $2 &r $2 &g $2 &b $2 &debug $1 &state $1
+|10 @Console &vector $2 &read $5 &type $1 &write $1 &error $1
+
+|0100
+@on-reset ( -> )
+	;meta #06 DEO2
+	tap-init
+	#0002 tap-plan
+	#01 ;t/true tap-ok
+	#0003 #0003 ;t/add tap-is
+	tap-done
+BRK
+
+@t/true "truthiness 00
+@t/add "addition 00
+
+@meta 00
+	"Smoke 0a "fixture 00
+	01
+	56 0050
+
+|2000
+~../../tal/tap.tal
