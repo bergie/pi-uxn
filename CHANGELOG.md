@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+- Integration tests that run on the built-in pure-JS assembler no longer skip when the external `uxnasm` toolchain is absent; the vendored opctest conformance suite (all 256 opcodes, lenient and strict modes) now runs in every default environment. Only the byte-identical uxnasm comparison tests still require the external toolchain.
+
 ## [0.1.0] - 2026-11-28
 
 - Initial implementation of the pi-uxn harness: pure-JS Uxn CPU core (all 256 opcode forms with fault capture for stack underflow/overflow and cycle exhaustion), pluggable 16-port Varvara device bus with System, Console, Screen, Controller, Mouse, File, Datetime and the reserved AgentTest (0xd0) device.
