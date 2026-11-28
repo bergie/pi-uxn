@@ -6,11 +6,11 @@
  * contract so a pure-JS assembler can replace it in Stage 2 with zero
  * API changes.
  */
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import * as fs from 'node:fs';
-import * as path from 'node:path';
-import * as os from 'node:os';
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import * as os from "node:os";
 
 const execFileP = promisify(execFile);
 
@@ -38,34 +38,30 @@ const execFileP = promisify(execFile);
  * @returns {string | null}
  */
 export function findUxnasm(explicit) {
-	const candidates = [
-		explicit,
-		process.env.PI_UXN_UXNASM,
-		'uxnasm',
-	];
-	for (const candidate of candidates) {
-		if (!candidate) continue;
-		if (candidate.includes(path.sep)) {
-			const abs = path.resolve(candidate);
-			try {
-				fs.accessSync(abs, fs.constants.X_OK);
-				return abs;
-			} catch {
-				continue;
-			}
-		}
-		for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
-			if (!dir) continue;
-			try {
-				const full = path.join(dir, candidate);
-				fs.accessSync(full, fs.constants.X_OK);
-				return full;
-			} catch {
-				continue;
-			}
-		}
-	}
-	return null;
+  const candidates = [explicit, process.env.PI_UXN_UXNASM, "uxnasm"];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    if (candidate.includes(path.sep)) {
+      const abs = path.resolve(candidate);
+      try {
+        fs.accessSync(abs, fs.constants.X_OK);
+        return abs;
+      } catch {
+        continue;
+      }
+    }
+    for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
+      if (!dir) continue;
+      try {
+        const full = path.join(dir, candidate);
+        fs.accessSync(full, fs.constants.X_OK);
+        return full;
+      } catch {
+        continue;
+      }
+    }
+  }
+  return null;
 }
 
 /**
@@ -75,22 +71,22 @@ export function findUxnasm(explicit) {
  * @returns {Map<number, string>}
  */
 export function parseSym(data) {
-	/** @type {Map<number, string>} */
-	const symbols = new Map();
-	let i = 0;
-	while (i + 3 <= data.length) {
-		const addr = (data[i] << 8) | data[i + 1];
-		i += 2;
-		let end = i;
-		while (end < data.length && data[end] !== 0) end++;
-		const name = data.subarray(i, end).toString('utf8');
-		if (name) {
-			// First label at an address wins; sublabels refine it later.
-			if (!symbols.has(addr)) symbols.set(addr, name);
-		}
-		i = end + 1;
-	}
-	return symbols;
+  /** @type {Map<number, string>} */
+  const symbols = new Map();
+  let i = 0;
+  while (i + 3 <= data.length) {
+    const addr = (data[i] << 8) | data[i + 1];
+    i += 2;
+    let end = i;
+    while (end < data.length && data[end] !== 0) end++;
+    const name = data.subarray(i, end).toString("utf8");
+    if (name) {
+      // First label at an address wins; sublabels refine it later.
+      if (!symbols.has(addr)) symbols.set(addr, name);
+    }
+    i = end + 1;
+  }
+  return symbols;
 }
 
 /**
@@ -102,19 +98,23 @@ export function parseSym(data) {
  * @returns {AssembleError[]}
  */
 export function parseAssemblerErrors(stderr, entryPath) {
-	/** @type {AssembleError[]} */
-	const errors = [];
-	for (const raw of stderr.split('\n')) {
-		const line = raw.trim();
-		if (!line || line.startsWith('--')) continue;
-		const match = /^(.*?),?\s*(.+?\.tal):(\d+)$/.exec(line);
-		if (match) {
-			errors.push({ file: match[2], line: Number(match[3]), message: match[1] });
-		} else {
-			errors.push({ file: entryPath, line: 0, message: line });
-		}
-	}
-	return errors;
+  /** @type {AssembleError[]} */
+  const errors = [];
+  for (const raw of stderr.split("\n")) {
+    const line = raw.trim();
+    if (!line || line.startsWith("--")) continue;
+    const match = /^(.*?),?\s*(.+?\.tal):(\d+)$/.exec(line);
+    if (match) {
+      errors.push({
+        file: match[2],
+        line: Number(match[3]),
+        message: match[1],
+      });
+    } else {
+      errors.push({ file: entryPath, line: 0, message: line });
+    }
+  }
+  return errors;
 }
 
 /**
@@ -124,28 +124,46 @@ export function parseAssemblerErrors(stderr, entryPath) {
  * @returns {Promise<AssembleResult>}
  */
 export async function assemble(entryPath, options = {}) {
-	const assembler = findUxnasm(options.uxnasmPath);
-	if (!assembler) {
-		return {
-			ok: false,
-			errors: [{ file: entryPath, line: 0, message: 'uxnasm not found: install the Uxn toolchain or set PI_UXN_UXNASM' }],
-		};
-	}
-	const romPath = options.outPath ?? path.join(os.tmpdir(), `pi-uxn-${path.basename(entryPath, '.tal')}-${process.pid}.rom`);
-	const absEntry = path.resolve(entryPath);
-	/** @type {AssembleError[]} */
-	let errors = [];
-	try {
-		await execFileP(assembler, [absEntry, romPath], { cwd: path.dirname(absEntry) });
-	} catch (err) {
-		const e = /** @type {{stdout?: string, stderr?: string, code?: number}} */ (err);
-		// The newer uxnasm reports errors on stdout; older ones on stderr.
-		const output = `${e.stdout ?? ''}\n${e.stderr ?? ''}`;
-		errors = parseAssemblerErrors(output, entryPath);
-		return { ok: false, errors, stderr: output };
-	}
-	const symPath = romPath + '.sym';
-	const rom = fs.readFileSync(romPath);
-	const symbols = fs.existsSync(symPath) ? parseSym(fs.readFileSync(symPath)) : new Map();
-	return { ok: true, romPath, romBytes: rom.length, symbols, errors };
+  const assembler = findUxnasm(options.uxnasmPath);
+  if (!assembler) {
+    return {
+      ok: false,
+      errors: [
+        {
+          file: entryPath,
+          line: 0,
+          message:
+            "uxnasm not found: install the Uxn toolchain or set PI_UXN_UXNASM",
+        },
+      ],
+    };
+  }
+  const romPath =
+    options.outPath ??
+    path.join(
+      os.tmpdir(),
+      `pi-uxn-${path.basename(entryPath, ".tal")}-${process.pid}.rom`,
+    );
+  const absEntry = path.resolve(entryPath);
+  /** @type {AssembleError[]} */
+  let errors = [];
+  try {
+    await execFileP(assembler, [absEntry, romPath], {
+      cwd: path.dirname(absEntry),
+    });
+  } catch (err) {
+    const e = /** @type {{stdout?: string, stderr?: string, code?: number}} */ (
+      err
+    );
+    // The newer uxnasm reports errors on stdout; older ones on stderr.
+    const output = `${e.stdout ?? ""}\n${e.stderr ?? ""}`;
+    errors = parseAssemblerErrors(output, entryPath);
+    return { ok: false, errors, stderr: output };
+  }
+  const symPath = romPath + ".sym";
+  const rom = fs.readFileSync(romPath);
+  const symbols = fs.existsSync(symPath)
+    ? parseSym(fs.readFileSync(symPath))
+    : new Map();
+  return { ok: true, romPath, romBytes: rom.length, symbols, errors };
 }

@@ -5,7 +5,7 @@
  * validating the metadata header signature and extracting the @meta
  * block: version byte, text lines and field tags.
  */
-import * as fs from 'node:fs';
+import * as fs from "node:fs";
 
 /**
  * @typedef {Object} MetaField
@@ -27,10 +27,10 @@ import * as fs from 'node:fs';
  */
 
 const FIELD_NAMES = new Map([
-	[0x56, 'varvara-version'],
-	[0x83, 'appicon-24x24'],
-	[0xa0, 'manifest'],
-	[0xf0, 'muxn-api'],
+  [0x56, "varvara-version"],
+  [0x83, "appicon-24x24"],
+  [0xa0, "manifest"],
+  [0xf0, "muxn-api"],
 ]);
 
 /**
@@ -38,52 +38,63 @@ const FIELD_NAMES = new Map([
  * @returns {RomInfo}
  */
 export function inspectRom(romPath) {
-	const rom = fs.readFileSync(romPath);
-	/** @type {RomInfo} */
-	const info = {
-		romPath,
-		bytes: rom.length,
-		metaOk: false,
-		warnings: [],
-	};
-	if (rom.length < 6) {
-		info.warnings?.push('rom shorter than 6 bytes');
-		return info;
-	}
-	if (rom[0] !== 0xa0 || rom[3] !== 0x80 || rom[4] !== 0x06 || rom[5] !== 0x37) {
-		info.warnings?.push('missing ";meta #06 DEO2" first instruction (expected a0 .. 80 06 37)');
-		return info;
-	}
-	info.metaOk = true;
-	/* ";meta" writes the label's RAM address (code loads at 0x0100);
-	 * the same address minus 0x100 indexes the ROM file */
-	const metaAddr = (rom[1] << 8) | rom[2];
-	info.metaAddr = metaAddr;
-	if (metaAddr < 0x100 || metaAddr - 0x100 >= rom.length) {
-		info.warnings?.push('metadata address outside rom');
-		return info;
-	}
-	const base = metaAddr - 0x0100;
-	let i = base;
-	const version = rom[i++];
-	info.version = version;
-	// Text lines until NUL, at most 256 bytes
-	const start = i;
-	while (i < rom.length && rom[i] !== 0 && i - start < 256) i++;
-	const text = rom.subarray(start, i).toString('utf8');
-	info.lines = text.split('\n').filter((l) => l.length > 0);
-	if (rom[i] === 0) i++;
-	if (i < rom.length) {
-		const count = rom[i++];
-		/** @type {MetaField[]} */
-		const fields = [];
-		for (let f = 0; f < count && i + 2 < rom.length + 1 && i + 2 <= rom.length; f++) {
-			const tag = rom[i++];
-			const value = i + 1 < rom.length ? (rom[i] << 8) | rom[i + 1] : rom[i];
-			i += 2;
-			fields.push({ tag, name: FIELD_NAMES.get(tag), value });
-		}
-		info.fields = fields;
-	}
-	return info;
+  const rom = fs.readFileSync(romPath);
+  /** @type {RomInfo} */
+  const info = {
+    romPath,
+    bytes: rom.length,
+    metaOk: false,
+    warnings: [],
+  };
+  if (rom.length < 6) {
+    info.warnings?.push("rom shorter than 6 bytes");
+    return info;
+  }
+  if (
+    rom[0] !== 0xa0 ||
+    rom[3] !== 0x80 ||
+    rom[4] !== 0x06 ||
+    rom[5] !== 0x37
+  ) {
+    info.warnings?.push(
+      'missing ";meta #06 DEO2" first instruction (expected a0 .. 80 06 37)',
+    );
+    return info;
+  }
+  info.metaOk = true;
+  /* ";meta" writes the label's RAM address (code loads at 0x0100);
+   * the same address minus 0x100 indexes the ROM file */
+  const metaAddr = (rom[1] << 8) | rom[2];
+  info.metaAddr = metaAddr;
+  if (metaAddr < 0x100 || metaAddr - 0x100 >= rom.length) {
+    info.warnings?.push("metadata address outside rom");
+    return info;
+  }
+  const base = metaAddr - 0x0100;
+  let i = base;
+  const version = rom[i++];
+  info.version = version;
+  // Text lines until NUL, at most 256 bytes
+  const start = i;
+  while (i < rom.length && rom[i] !== 0 && i - start < 256) i++;
+  const text = rom.subarray(start, i).toString("utf8");
+  info.lines = text.split("\n").filter((l) => l.length > 0);
+  if (rom[i] === 0) i++;
+  if (i < rom.length) {
+    const count = rom[i++];
+    /** @type {MetaField[]} */
+    const fields = [];
+    for (
+      let f = 0;
+      f < count && i + 2 < rom.length + 1 && i + 2 <= rom.length;
+      f++
+    ) {
+      const tag = rom[i++];
+      const value = i + 1 < rom.length ? (rom[i] << 8) | rom[i + 1] : rom[i];
+      i += 2;
+      fields.push({ tag, name: FIELD_NAMES.get(tag), value });
+    }
+    info.fields = fields;
+  }
+  return info;
 }

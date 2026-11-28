@@ -5,10 +5,10 @@
  * lint -> assemble -> boot -> collect AgentTest (0xd0) events and
  * Console TAP lines -> structured, token-compact summaries.
  */
-import { assemble } from './assembler.js';
-import { lint } from './linter.js';
-import { createMachine } from './devices.js';
-import { fnv1a64 } from './screen.js';
+import { assemble } from "./assembler.js";
+import { lint } from "./linter.js";
+import { createMachine } from "./devices.js";
+import { fnv1a64 } from "./screen.js";
 
 /**
  * @typedef {Object} TestSummary
@@ -30,16 +30,16 @@ import { fnv1a64 } from './screen.js';
  * @returns {Promise<{fatal: boolean, report: string, violations: number}>}
  */
 export async function lintPass(entryPath, options = {}) {
-	const violations = await lint(entryPath, options);
-	const errors = violations.filter((v) => v.severity === 'error');
-	const report = violations
-		.map((v) => `${v.file}:${v.line} [${v.rule}] ${v.message}`)
-		.join('\n');
-	return {
-		fatal: errors.length > 0,
-		report,
-		violations: violations.length,
-	};
+  const violations = await lint(entryPath, options);
+  const errors = violations.filter((v) => v.severity === "error");
+  const report = violations
+    .map((v) => `${v.file}:${v.line} [${v.rule}] ${v.message}`)
+    .join("\n");
+  return {
+    fatal: errors.length > 0,
+    report,
+    violations: violations.length,
+  };
 }
 
 /**
@@ -48,25 +48,25 @@ export async function lintPass(entryPath, options = {}) {
  * @returns {{planned: number, passed: number, failed: number, diags: string[]}}
  */
 export function parseTap(out) {
-	let planned = 0;
-	let passed = 0;
-	let failed = 0;
-	/** @type {string[]} */
-	const diags = [];
-	for (const raw of out.split('\n')) {
-		const line = raw.trim();
-		if (!line) continue;
-		if (/^1\.\.(\d+)/.test(line)) {
-			planned = Number(/1\.\.(\d+)/.exec(line)?.[1]);
-		} else if (line.startsWith('not ok')) {
-			failed++;
-		} else if (line.startsWith('ok ')) {
-			passed++;
-		} else if (line.startsWith('#')) {
-			diags.push(line);
-		}
-	}
-	return { planned, passed, failed, diags };
+  let planned = 0;
+  let passed = 0;
+  let failed = 0;
+  /** @type {string[]} */
+  const diags = [];
+  for (const raw of out.split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (/^1\.\.(\d+)/.test(line)) {
+      planned = Number(/1\.\.(\d+)/.exec(line)?.[1]);
+    } else if (line.startsWith("not ok")) {
+      failed++;
+    } else if (line.startsWith("ok ")) {
+      passed++;
+    } else if (line.startsWith("#")) {
+      diags.push(line);
+    }
+  }
+  return { planned, passed, failed, diags };
 }
 
 /**
@@ -74,31 +74,31 @@ export function parseTap(out) {
  * @param {import('./agent-device.js').AgentEvent[]} events
  */
 function tapFromAgent(events) {
-	const lines = [];
-	let n = 0;
-	for (const ev of events) {
-		switch (ev.type) {
-			case 'plan':
-				if (ev.count) lines.push(`1..${ev.count}`);
-				break;
-			case 'ok':
-				n++;
-				lines.push(`ok ${n} - ${ev.message ?? ''}`);
-				break;
-			case 'not-ok':
-				n++;
-				lines.push(`not ok ${n} - ${ev.message ?? ''}`);
-				break;
-			case 'stack-leak':
-				n++;
-				lines.push(`not ok ${n} - ${ev.message ?? 'stack leak'}`);
-				break;
-			case 'snapshot':
-				lines.push(`# snapshot:\n# ${ev.hex?.replace(/\n/g, '\n# ')}`);
-				break;
-		}
-	}
-	return lines;
+  const lines = [];
+  let n = 0;
+  for (const ev of events) {
+    switch (ev.type) {
+      case "plan":
+        if (ev.count) lines.push(`1..${ev.count}`);
+        break;
+      case "ok":
+        n++;
+        lines.push(`ok ${n} - ${ev.message ?? ""}`);
+        break;
+      case "not-ok":
+        n++;
+        lines.push(`not ok ${n} - ${ev.message ?? ""}`);
+        break;
+      case "stack-leak":
+        n++;
+        lines.push(`not ok ${n} - ${ev.message ?? "stack leak"}`);
+        break;
+      case "snapshot":
+        lines.push(`# snapshot:\n# ${ev.hex?.replace(/\n/g, "\n# ")}`);
+        break;
+    }
+  }
+  return lines;
 }
 
 /**
@@ -108,68 +108,90 @@ function tapFromAgent(events) {
  * @returns {Promise<TestSummary>}
  */
 export async function runTests(entryPath, options = {}) {
-	const lintResult = await lintPass(entryPath, options);
-	if (lintResult.fatal) {
-		return {
-			ok: false,
-			lintBlock: lintResult.report,
-		};
-	}
-	const asm = await assemble(entryPath, { uxnasmPath: options.uxnasmPath });
-	if (!asm.ok || !asm.romPath || !asm.symbols) {
-		return {
-			ok: false,
-			lintBlock: lintResult.report || undefined,
-			failure: 'assembly failed:\n' + (asm.errors ?? []).map((e) => `${e.file}:${e.line} ${e.message}`).join('\n'),
-		};
-	}
-	const machine = createMachine({ workDir: options.workDir ?? '.', strict: options.strict !== false });
-	machine.uxn.setSymbols(asm.symbols);
-	const rom = (await import('node:fs')).readFileSync(asm.romPath);
-	machine.loadRom(new Uint8Array(rom));
-	const result = machine.uxn.evalVector(0x0100, options.maxCycles ?? 1_000_000);
-	const { stdout, stderr } = machine.console.drainOutput();
+  const lintResult = await lintPass(entryPath, options);
+  if (lintResult.fatal) {
+    return {
+      ok: false,
+      lintBlock: lintResult.report,
+    };
+  }
+  const asm = await assemble(entryPath, { uxnasmPath: options.uxnasmPath });
+  if (!asm.ok || !asm.romPath || !asm.symbols) {
+    return {
+      ok: false,
+      lintBlock: lintResult.report || undefined,
+      failure:
+        "assembly failed:\n" +
+        (asm.errors ?? [])
+          .map((e) => `${e.file}:${e.line} ${e.message}`)
+          .join("\n"),
+    };
+  }
+  const machine = createMachine({
+    workDir: options.workDir ?? ".",
+    strict: options.strict !== false,
+  });
+  machine.uxn.setSymbols(asm.symbols);
+  const rom = (await import("node:fs")).readFileSync(asm.romPath);
+  machine.loadRom(new Uint8Array(rom));
+  const result = machine.uxn.evalVector(0x0100, options.maxCycles ?? 1_000_000);
+  const { stdout, stderr } = machine.console.drainOutput();
 
-	/** @type {TestSummary} */
-	const summary = {
-		ok: result.ok && (!('exitCode' in result) || result.exitCode === 0),
-		cycles: result.cycleCount,
-		stdout: stdout || undefined,
-		stderr: stderr || undefined,
-	};
+  /** @type {TestSummary} */
+  const summary = {
+    ok: result.ok && (!("exitCode" in result) || result.exitCode === 0),
+    cycles: result.cycleCount,
+    stdout: stdout || undefined,
+    stderr: stderr || undefined,
+  };
 
-	const agent = machine.agent;
-	const tapLines = tapFromAgent(agent.events);
-	const tap = parseTap(tapLines.join('\n'));
-	summary.assertions = tap.passed + tap.failed;
-	summary.stackLeaks = agent.events.filter((e) => e.type === 'stack-leak').length;
-	const snaps = agent.events.filter((e) => e.type === 'snapshot').map((e) => `# ${e.hex?.replace(/\n/g, '\n# ')}`);
-	if (snaps.length) summary.snapshots = snaps;
+  const agent = machine.agent;
+  const tapLines = tapFromAgent(agent.events);
+  const tap = parseTap(tapLines.join("\n"));
+  summary.assertions = tap.passed + tap.failed;
+  summary.stackLeaks = agent.events.filter(
+    (e) => e.type === "stack-leak",
+  ).length;
+  const snaps = agent.events
+    .filter((e) => e.type === "snapshot")
+    .map((e) => `# ${e.hex?.replace(/\n/g, "\n# ")}`);
+  if (snaps.length) summary.snapshots = snaps;
 
-	if (!result.ok) {
-		const trap = /** @type {import('./cpu.js').UxnTrap} */ (result);
-		summary.ok = false;
-		summary.failure = [
-			`fault: ${trap.fault} at 0x${trap.pc.toString(16).padStart(4, '0')} (opcode 0x${trap.opcode.toString(16).padStart(2, '0')})`,
-			trap.symbol ? `symbol: ${trap.symbol}` : '',
-			`WST: ${trap.wst}`,
-			`RST: ${trap.rst}`,
-			`zero page: ${nonZeroZeroPage(machine.uxn)}`,
-		].filter(Boolean).join('\n');
-	} else if (summary.stackLeaks > 0 || tap.failed > 0 || ('exitCode' in result && result.exitCode !== 0)) {
-		summary.ok = false;
-		const failLines = tapLines.filter((l) => l.startsWith('not ok'));
-		summary.failure = [
-			failLines.length ? 'failing assertions:\n' + failLines.join('\n') : '',
-			summary.stackLeaks ? `${summary.stackLeaks} stack leaks detected` : '',
-			'exitCode' in result && result.exitCode !== 0 ? `exit code ${result.exitCode}` : '',
-		].filter(Boolean).join('\n') || 'test run reported failure';
-	}
+  if (!result.ok) {
+    const trap = /** @type {import('./cpu.js').UxnTrap} */ (result);
+    summary.ok = false;
+    summary.failure = [
+      `fault: ${trap.fault} at 0x${trap.pc.toString(16).padStart(4, "0")} (opcode 0x${trap.opcode.toString(16).padStart(2, "0")})`,
+      trap.symbol ? `symbol: ${trap.symbol}` : "",
+      `WST: ${trap.wst}`,
+      `RST: ${trap.rst}`,
+      `zero page: ${nonZeroZeroPage(machine.uxn)}`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+  } else if (
+    summary.stackLeaks > 0 ||
+    tap.failed > 0 ||
+    ("exitCode" in result && result.exitCode !== 0)
+  ) {
+    summary.ok = false;
+    const failLines = tapLines.filter((l) => l.startsWith("not ok"));
+    summary.failure =
+      [
+        failLines.length ? "failing assertions:\n" + failLines.join("\n") : "",
+        summary.stackLeaks ? `${summary.stackLeaks} stack leaks detected` : "",
+        "exitCode" in result && result.exitCode !== 0
+          ? `exit code ${result.exitCode}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n") || "test run reported failure";
+  }
 
-	if (lintResult.violations > 0) {
-		summary.lintBlock = lintResult.report;
-	}
-	return summary;
+  if (lintResult.violations > 0) {
+    summary.lintBlock = lintResult.report;
+  }
+  return summary;
 }
 
 /**
@@ -177,11 +199,14 @@ export async function runTests(entryPath, options = {}) {
  * @returns {string}
  */
 function nonZeroZeroPage(uxn) {
-	const parts = [];
-	for (let i = 0; i < 0x40; i++) {
-		if (uxn.ram[i] !== 0) parts.push(`${i.toString(16).padStart(2, '0')}:${uxn.ram[i].toString(16).padStart(2, '0')}`);
-	}
-	return parts.join(' ') || '(all zero)';
+  const parts = [];
+  for (let i = 0; i < 0x40; i++) {
+    if (uxn.ram[i] !== 0)
+      parts.push(
+        `${i.toString(16).padStart(2, "0")}:${uxn.ram[i].toString(16).padStart(2, "0")}`,
+      );
+  }
+  return parts.join(" ") || "(all zero)";
 }
 
 /**
@@ -216,114 +241,129 @@ function nonZeroZeroPage(uxn) {
  * @returns {Promise<UiSimResult>}
  */
 export async function uiSim(entryPath, options = {}) {
-	const asm = await assemble(entryPath, { uxnasmPath: options.uxnasmPath });
-	if (!asm.ok || !asm.romPath || !asm.symbols) {
-		return {
-			ok: false,
-			failure: 'assembly failed:\n' + (asm.errors ?? []).map((e) => `${e.file}:${e.line} ${e.message}`).join('\n'),
-		};
-	}
-	const machine = createMachine({
-		workDir: options.workDir ?? '.',
-		width: options.width ?? 320,
-		height: options.height ?? 240,
-		lockSize: options.lockSize ?? true,
-	});
-	machine.uxn.setSymbols(asm.symbols);
-	const rom = (await import('node:fs')).readFileSync(asm.romPath);
-	machine.loadRom(new Uint8Array(rom));
+  const asm = await assemble(entryPath, { uxnasmPath: options.uxnasmPath });
+  if (!asm.ok || !asm.romPath || !asm.symbols) {
+    return {
+      ok: false,
+      failure:
+        "assembly failed:\n" +
+        (asm.errors ?? [])
+          .map((e) => `${e.file}:${e.line} ${e.message}`)
+          .join("\n"),
+    };
+  }
+  const machine = createMachine({
+    workDir: options.workDir ?? ".",
+    width: options.width ?? 320,
+    height: options.height ?? 240,
+    lockSize: options.lockSize ?? true,
+  });
+  machine.uxn.setSymbols(asm.symbols);
+  const rom = (await import("node:fs")).readFileSync(asm.romPath);
+  machine.loadRom(new Uint8Array(rom));
 
-	// Verify metadata registration: first instruction at 0x0100 must be
-	// a0 hb lb 80 06 37.
-	const head = machine.uxn.ram.subarray(0x0100, 0x0106);
-	const metaOk = head[0] === 0xa0 && head[3] === 0x80 && head[4] === 0x06 && head[5] === 0x37;
+  // Verify metadata registration: first instruction at 0x0100 must be
+  // a0 hb lb 80 06 37.
+  const head = machine.uxn.ram.subarray(0x0100, 0x0106);
+  const metaOk =
+    head[0] === 0xa0 &&
+    head[3] === 0x80 &&
+    head[4] === 0x06 &&
+    head[5] === 0x37;
 
-	const maxCycles = options.maxCycles ?? 1_000_000;
-	const boot = machine.uxn.evalVector(0x0100, maxCycles);
-	if (!boot.ok) {
-		return { ok: false, failure: describeTrap(/** @type {import('./cpu.js').UxnTrap} */ (boot)) };
-	}
+  const maxCycles = options.maxCycles ?? 1_000_000;
+  const boot = machine.uxn.evalVector(0x0100, maxCycles);
+  if (!boot.ok) {
+    return {
+      ok: false,
+      failure: describeTrap(/** @type {import('./cpu.js').UxnTrap} */ (boot)),
+    };
+  }
 
-	// Initial screen draw (first frame after reset)
-	const screenVector = (machine.uxn.dev[0x20] << 8) | machine.uxn.dev[0x21];
-	if (screenVector) machine.uxn.evalVector(screenVector, maxCycles);
+  // Initial screen draw (first frame after reset)
+  const screenVector = (machine.uxn.dev[0x20] << 8) | machine.uxn.dev[0x21];
+  if (screenVector) machine.uxn.evalVector(screenVector, maxCycles);
 
-	// Replay events
-	for (const ev of options.events ?? []) {
-		if (machine.uxn.exitRequest >= 0) break;
-		switch (ev.type) {
-			case 'key': {
-				const buttons = ev.button ?? 0;
-				if (ev.char !== undefined) machine.controller.pressKey(ev.char, buttons);
-				else if (ev.key !== undefined) {
-					machine.uxn.dev[0x83] = ev.key & 0xff;
-					machine.uxn.dev[0x82] = buttons & 0xff;
-					machine.uxn.evalVector(machine.controller.vector, maxCycles);
-					machine.uxn.dev[0x83] = 0;
-				}
-				break;
-			}
-			case 'mouse':
-				machine.mouse.move(ev.x ?? 0, ev.y ?? 0, ev.state);
-				break;
-			case 'resize': {
-				const width = ev.width ?? 0;
-				const height = ev.height ?? 0;
-				machine.uxn.dev[0x22] = (width >> 8) & 0xff;
-				machine.uxn.dev[0x23] = width & 0xff;
-				machine.uxn.dev[0x24] = (height >> 8) & 0xff;
-				machine.uxn.dev[0x25] = height & 0xff;
-				machine.screen.deo(0x03, width & 0xff);
-				machine.screen.deo(0x05, height & 0xff);
-				break;
-			}
-			case 'frames': {
-				const sv = (machine.uxn.dev[0x20] << 8) | machine.uxn.dev[0x21];
-				for (let i = 0; i < (ev.count ?? 1); i++) {
-					if (machine.uxn.exitRequest >= 0) break;
-					if (sv) machine.uxn.evalVector(sv, maxCycles);
-				}
-				break;
-			}
-		}
-	}
+  // Replay events
+  for (const ev of options.events ?? []) {
+    if (machine.uxn.exitRequest >= 0) break;
+    switch (ev.type) {
+      case "key": {
+        const buttons = ev.button ?? 0;
+        if (ev.char !== undefined)
+          machine.controller.pressKey(ev.char, buttons);
+        else if (ev.key !== undefined) {
+          machine.uxn.dev[0x83] = ev.key & 0xff;
+          machine.uxn.dev[0x82] = buttons & 0xff;
+          machine.uxn.evalVector(machine.controller.vector, maxCycles);
+          machine.uxn.dev[0x83] = 0;
+        }
+        break;
+      }
+      case "mouse":
+        machine.mouse.move(ev.x ?? 0, ev.y ?? 0, ev.state);
+        break;
+      case "resize": {
+        const width = ev.width ?? 0;
+        const height = ev.height ?? 0;
+        machine.uxn.dev[0x22] = (width >> 8) & 0xff;
+        machine.uxn.dev[0x23] = width & 0xff;
+        machine.uxn.dev[0x24] = (height >> 8) & 0xff;
+        machine.uxn.dev[0x25] = height & 0xff;
+        machine.screen.deo(0x03, width & 0xff);
+        machine.screen.deo(0x05, height & 0xff);
+        break;
+      }
+      case "frames": {
+        const sv = (machine.uxn.dev[0x20] << 8) | machine.uxn.dev[0x21];
+        for (let i = 0; i < (ev.count ?? 1); i++) {
+          if (machine.uxn.exitRequest >= 0) break;
+          if (sv) machine.uxn.evalVector(sv, maxCycles);
+        }
+        break;
+      }
+    }
+  }
 
-	// Three idle frames for the no-redraw-when-idle check
-	machine.screen.dirtyPixelCount = 0;
-	machine.screen.drawOpsCount = 0;
-	const idleVector = (machine.uxn.dev[0x20] << 8) | machine.uxn.dev[0x21];
-	for (let i = 0; i < 3 && machine.uxn.exitRequest < 0; i++) {
-		if (idleVector) machine.uxn.evalVector(idleVector, maxCycles);
-	}
-	const idleDrawOps = machine.screen.drawOpsCount;
+  // Three idle frames for the no-redraw-when-idle check
+  machine.screen.dirtyPixelCount = 0;
+  machine.screen.drawOpsCount = 0;
+  const idleVector = (machine.uxn.dev[0x20] << 8) | machine.uxn.dev[0x21];
+  for (let i = 0; i < 3 && machine.uxn.exitRequest < 0; i++) {
+    if (idleVector) machine.uxn.evalVector(idleVector, maxCycles);
+  }
+  const idleDrawOps = machine.screen.drawOpsCount;
 
-	// Glyph discovery for the text grid
-	const glyphMap = discoverGlyphs(machine, asm.symbols, options.fontSymbol);
-	const grid = machine.screen.dumpCellGrid(glyphMap);
+  // Glyph discovery for the text grid
+  const glyphMap = discoverGlyphs(machine, asm.symbols, options.fontSymbol);
+  const grid = machine.screen.dumpCellGrid(glyphMap);
 
-	/** @type {UiSimResult} */
-	const out = {
-		ok: machine.uxn.exitRequest < 0 || machine.uxn.exitRequest === 0,
-		grid,
-		idleDrawOps,
-		cycles: boot.cycleCount,
-		meta: {
-			fields: metaOk ? 1 : 0,
-			actualWidth: machine.screen.width,
-			actualHeight: machine.screen.height,
-		},
-	};
-	if (machine.uxn.exitRequest > 0) {
-		out.failure = `ROM exited with code ${machine.uxn.exitRequest}`;
-		out.ok = false;
-	}
-	if (options.pngOutPath) {
-		const fs = await import('node:fs');
-		const png = machine.screen.toPngBuffer(options.monochrome ? 'monochrome' : 'theme', options.themeHex);
-		fs.writeFileSync(options.pngOutPath, png);
-		out.pngBytes = png.length;
-	}
-	return out;
+  /** @type {UiSimResult} */
+  const out = {
+    ok: machine.uxn.exitRequest < 0 || machine.uxn.exitRequest === 0,
+    grid,
+    idleDrawOps,
+    cycles: boot.cycleCount,
+    meta: {
+      fields: metaOk ? 1 : 0,
+      actualWidth: machine.screen.width,
+      actualHeight: machine.screen.height,
+    },
+  };
+  if (machine.uxn.exitRequest > 0) {
+    out.failure = `ROM exited with code ${machine.uxn.exitRequest}`;
+    out.ok = false;
+  }
+  if (options.pngOutPath) {
+    const fs = await import("node:fs");
+    const png = machine.screen.toPngBuffer(
+      options.monochrome ? "monochrome" : "theme",
+      options.themeHex,
+    );
+    fs.writeFileSync(options.pngOutPath, png);
+    out.pngBytes = png.length;
+  }
+  return out;
 }
 
 /**
@@ -331,12 +371,14 @@ export async function uiSim(entryPath, options = {}) {
  * @returns {string}
  */
 function describeTrap(trap) {
-	return [
-		`fault: ${trap.fault} at 0x${trap.pc.toString(16).padStart(4, '0')} (opcode 0x${trap.opcode.toString(16).padStart(2, '0')})`,
-		trap.symbol ? `symbol: ${trap.symbol}` : '',
-		`WST: ${trap.wst}`,
-		`RST: ${trap.rst}`,
-	].filter(Boolean).join('\n');
+  return [
+    `fault: ${trap.fault} at 0x${trap.pc.toString(16).padStart(4, "0")} (opcode 0x${trap.opcode.toString(16).padStart(2, "0")})`,
+    trap.symbol ? `symbol: ${trap.symbol}` : "",
+    `WST: ${trap.wst}`,
+    `RST: ${trap.rst}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 /**
@@ -349,33 +391,37 @@ function describeTrap(trap) {
  * @returns {Map<bigint, string>}
  */
 export function discoverGlyphs(machine, symbols, fontSymbol) {
-	/** @type {Map<bigint, string>} */
-	const map = new Map();
-	let fontAddr = -1;
-	if (fontSymbol) {
-		for (const [addr, name] of symbols) {
-			if (name === fontSymbol || name.endsWith('/' + fontSymbol)) {
-				fontAddr = addr;
-				break;
-			}
-		}
-	} else {
-		// Auto-discover: a label named @font/@atkinson with plausible glyph data
-		for (const [addr, name] of symbols) {
-			const lower = name.toLowerCase();
-			if ((lower.includes('font') || lower.includes('atkinson')) && !lower.includes('/')) {
-				fontAddr = addr;
-				break;
-			}
-		}
-	}
-	if (fontAddr < 0) return map;
-	const ram = machine.uxn.ram;
-	for (let i = 0; i < 95; i++) {
-		/** @type {number[]} */
-		const glyph = [];
-		for (let row = 0; row < 8; row++) glyph.push(ram[(fontAddr + i * 8 + row) & 0xffff]);
-		map.set(fnv1a64(glyph), String.fromCharCode(0x20 + i));
-	}
-	return map;
+  /** @type {Map<bigint, string>} */
+  const map = new Map();
+  let fontAddr = -1;
+  if (fontSymbol) {
+    for (const [addr, name] of symbols) {
+      if (name === fontSymbol || name.endsWith("/" + fontSymbol)) {
+        fontAddr = addr;
+        break;
+      }
+    }
+  } else {
+    // Auto-discover: a label named @font/@atkinson with plausible glyph data
+    for (const [addr, name] of symbols) {
+      const lower = name.toLowerCase();
+      if (
+        (lower.includes("font") || lower.includes("atkinson")) &&
+        !lower.includes("/")
+      ) {
+        fontAddr = addr;
+        break;
+      }
+    }
+  }
+  if (fontAddr < 0) return map;
+  const ram = machine.uxn.ram;
+  for (let i = 0; i < 95; i++) {
+    /** @type {number[]} */
+    const glyph = [];
+    for (let row = 0; row < 8; row++)
+      glyph.push(ram[(fontAddr + i * 8 + row) & 0xffff]);
+    map.set(fnv1a64(glyph), String.fromCharCode(0x20 + i));
+  }
+  return map;
 }
