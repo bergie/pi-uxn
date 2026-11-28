@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-28
+
 ## [0.2.0] - 2026-11-28
 
 - `uxn_test` now also counts TAP lines a ROM prints to Console/write (0x18) (`1..N`, `ok`, `not ok`, `# diag`), merged with the AgentTest (0xd0) event log, so plain-TAP ROMs report assertions without the AgentTest device.
