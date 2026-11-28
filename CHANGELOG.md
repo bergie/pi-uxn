@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-28
+
 - `uxn_test` now also counts TAP lines a ROM prints to Console/write (0x18) (`1..N`, `ok`, `not ok`, `# diag`), merged with the AgentTest (0xd0) event log, so plain-TAP ROMs report assertions without the AgentTest device.
 - The File device (0xa0/0xb0) now fires its `vector*` after a completed stat, delete, read or write operation (with re-entrancy guarding), per the Varvara device spec.
 - The linter flags `@meta` blocks exceeding 256 bytes in app mode, and `lint()` now returns `{ violations, files, routines }` so `uxn_lint` reports the spec's `OK (N files, M routines checked)` summary.
