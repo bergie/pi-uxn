@@ -7,6 +7,12 @@
   "engines": {
     "node": ">=22"
   },
+  "keywords": [
+    "pi-package",
+    "pi-skill",
+    "uxn",
+    "varvara"
+  ],
   "pi": {
     "extensions": [
       "./index.js"
