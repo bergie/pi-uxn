@@ -25,7 +25,8 @@
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
     "check": "tsc --noEmit",
-    "format": "biome format --write --use-editorconfig=true index.js src test package.json tsconfig.json"
+    "format": "biome format --write --use-editorconfig=true index.js src scripts test package.json tsconfig.json",
+    "update-roms": "node scripts/update-toolchain-roms.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

@@ -1,0 +1,2 @@
+( lintme.tal — uxnlin flags POP POP )
+|0100 @main ( -> ) POP POP BRK

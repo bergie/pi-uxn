@@ -1,0 +1,7 @@
+( unbal.tal — uxnbal flags the vector's leftover return-stack item at BRK )
+|0100 @main ( -> )
+	;doit JSR2
+	BRK
+
+@doit ( a -- b c )
+	POP JMP2r

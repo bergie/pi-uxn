@@ -1,0 +1,2 @@
+( badasm.tal — drifblim rejects the undefined reference )
+|0100 @main ( -> ) bogus-reference JMP2r

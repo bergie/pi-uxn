@@ -12,6 +12,7 @@ import { Type } from "typebox";
 import { lint } from "./src/linter.js";
 import { runTests, uiSim, lintPass } from "./src/runner.js";
 import { inspectRom } from "./src/inspector.js";
+import { runUxnlin, runUxnbal } from "./src/toolchain.js";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -37,19 +38,77 @@ function formatLint(violations) {
     .join("\n");
 }
 
+/**
+ * Render the upstream (ROM-based) linter results as report lines.
+ * @param {ReturnType<typeof runUxnlin>} uxnlin
+ * @param {ReturnType<typeof runUxnbal>} uxnbal
+ * @returns {string[]}
+ */
+function formatUpstream(uxnlin, uxnbal) {
+  const lines = [];
+  if (!uxnlin.available && !uxnbal.available) {
+    lines.push(
+      "upstream linters not vendored (npm run update-roms to fetch them)",
+    );
+    return lines;
+  }
+  if (!uxnlin.available) {
+    lines.push("uxnlin: not vendored (npm run update-roms)");
+  } else if (uxnlin.fault) {
+    lines.push(
+      `uxnlin: fault ${uxnlin.fault.fault}${uxnlin.fault.symbol ? ` (${uxnlin.fault.symbol})` : ""}`,
+    );
+  } else if (uxnlin.warnings.length === 0) {
+    lines.push(
+      `uxnlin: OK${uxnlin.summary ? ` (${uxnlin.summary.tokens} tokens)` : ""}`,
+    );
+  } else {
+    for (const w of uxnlin.warnings) {
+      lines.push(`uxnlin: -- ${w.text}, in ${w.scope}, at ${w.file}:${w.line}`);
+    }
+  }
+  if (!uxnbal.available) {
+    lines.push("uxnbal: not vendored (npm run update-roms)");
+  } else if (uxnbal.fault) {
+    lines.push(
+      `uxnbal: fault ${uxnbal.fault.fault}${uxnbal.fault.symbol ? ` (${uxnbal.fault.symbol})` : ""}`,
+    );
+  } else if (uxnbal.issues.length === 0) {
+    lines.push(
+      `uxnbal: OK${uxnbal.summary ? ` (${uxnbal.summary.validated}/${uxnbal.summary.total} validated, ${uxnbal.summary.definitions} definitions)` : ""}`,
+    );
+  } else {
+    for (const issue of uxnbal.issues) {
+      lines.push(`uxnbal: -- ${issue}`);
+    }
+    if (uxnbal.summary) {
+      lines.push(
+        `uxnbal: Balanced ${uxnbal.summary.file} with ${uxnbal.summary.validated}/${uxnbal.summary.total} validated, ${uxnbal.summary.definitions} definitions, ${uxnbal.summary.warnings} warnings`,
+      );
+    }
+  }
+  return lines;
+}
+
 /** @param {ExtensionAPI} pi */
 export default function (pi) {
   pi.registerTool({
     name: "uxn_lint",
     label: "Uxn Lint",
     description:
-      "Statically lint a .tal file and its ~include tree: stack signatures, zero-page placement, metadata header, module size, suspicious jumps. Run this before assembling.",
+      "Statically lint a .tal file and its ~include tree: stack signatures, zero-page placement, metadata header, module size, suspicious jumps. Also runs the vendored upstream ROM linters on the built-in VM: uxnlin (redundant/unsafe pattern rules) and uxnbal (declared stack effects vs actual routine balance). Run this before assembling.",
     parameters: Type.Object({
       entryFile: Type.String({ description: "Path to the entry .tal file" }),
       mode: Type.Optional(
         Type.Union([Type.Literal("app"), Type.Literal("lib")], {
           description:
             "'app' also checks the Varvara metadata header (default: lib)",
+        }),
+      ),
+      upstream: Type.Optional(
+        Type.Boolean({
+          description:
+            "Also run the vendored uxnlin/uxnbal ROMs on the VM (default true)",
         }),
       ),
     }),
@@ -62,17 +121,25 @@ export default function (pi) {
       });
       const violations = result.violations;
       const errors = violations.filter((v) => v.severity === "error").length;
+      /** @type {{uxnlin: unknown, uxnbal: unknown} | null} */
+      let upstream = null;
+      /** @type {string[]} */
+      let upstreamLines = [];
+      if (params.upstream !== false) {
+        const uxnlin = runUxnlin(params.entryFile);
+        const uxnbal = runUxnbal(params.entryFile);
+        upstream = { uxnlin, uxnbal };
+        upstreamLines = formatUpstream(uxnlin, uxnbal);
+      }
+      const header =
+        violations.length === 0
+          ? `OK (${result.files} ${result.files === 1 ? "file" : "files"}, ${result.routines} ${result.routines === 1 ? "routine" : "routines"} checked)`
+          : formatLint(violations);
       return {
         content: [
-          {
-            type: "text",
-            text:
-              violations.length === 0
-                ? `OK (${result.files} ${result.files === 1 ? "file" : "files"}, ${result.routines} ${result.routines === 1 ? "routine" : "routines"} checked)`
-                : formatLint(violations),
-          },
+          { type: "text", text: [header, ...upstreamLines].join("\n") },
         ],
-        details: { violations, errorCount: errors },
+        details: { violations, errorCount: errors, upstream },
       };
     },
   });

@@ -1,15 +1,15 @@
 ---
 name: uxn-varvara
-description: Compact Uxn/Varvara reference for writing and testing Uxntal ROMs with the pi-uxn harness (uxn_lint, uxn_test, uxn_ui_sim). Load when working on .tal files, Varvara ROMs, or Uxn utilities.
+description: Compact Uxn/Varvara reference for writing and testing Uxntal ROMs with the pi-uxn harness (uxn_lint, uxn_test, uxn_ui_sim), plus a bundled full Varvara device reference at references/varvara.md. Load when working on .tal files, Varvara ROMs, or Uxn utilities.
 ---
 
 # Uxn/Varvara Quick Reference
 
-Write ROMs in Uxntal, verify with the pi-uxn tools — never burn turns on verbose shell output or hand-simulated stacks.
+Write ROMs in Uxntal, verify with the pi-uxn tools — never burn turns on verbose shell output or hand-simulated stacks. For full device tables and semantics, read `references/varvara.md` next to this skill (condensed from the Varvara spec, version 80K); this file stays the compact working set.
 
 ## Workflow protocol
 
-1. **`uxn_lint`** the entry `.tal` (mode `app` for full applications, `lib` for modules) before assembling.
+1. **`uxn_lint`** the entry `.tal` (mode `app` for full applications, `lib` for modules) before assembling. Beyond the structural checks it also runs the vendored upstream linter ROMs on the built-in VM by default: uxnlin (redundant/unsafe token patterns, e.g. `uxnlin: -- POP POP "POP2", in main, at file.tal:2`) and uxnbal (declared stack signatures vs actual balance, e.g. `uxnbal: -- Imbalance: @main <rst>(+2) in BRK`). Fix those before assembling; pass `upstream: false` to skip them.
 2. **`uxn_test`** model/parser/library code: a `*-test.tal` ROM that `~includes` `tal/tap.tal` and drives the code under test with `tap-plan` / `tap-is` / `tap-mark` / `tap-check` / `tap-done`.
 3. **`uxn_ui_sim`** screens: replays key/mouse/frame events and returns a 40x30 character grid of the 320x240 screen plus an idle-redraw warning. Use it instead of screenshots.
 4. Generate `.chr`/`.icn` glyph assets with small Node scripts when needed.
@@ -41,6 +41,10 @@ Sprite byte: `0x80` 2bpp, `0x40` foreground layer, `0x10/0x20` flip x/y, low nib
 - Relative jump/labels are signed bytes for `_ , .` runes; `? ! ; :` are 16-bit.
 - DIV by zero yields 0. `SFT` shift byte: low nibble right, high nibble left.
 
+## Console tool ROMs (CLI protocol)
+
+Console ROMs that take file arguments (like the vendored drifblim/uxnbal/uxnlin) follow the upstream uxn2 CLI convention: the emulator sets `Console/type` (0x17) to 1 **before** the first eval when arguments will follow (ROMs use this to skip usage/interactive modes), then sends argument characters with type `0x2`, `\n` separators with type `0x3`, and the final `\n` with type `0x4`. Tool output goes through `Console/write` (0x18) or `Console/error` (0x19) and the ROM halts itself via `System/state`. If you write a console tool ROM, follow the same convention so it works under both `uxncli` and the harness (`runCliRom` in `src/clitool.js`).
+
 ## Small-screen conventions (320x240 floor)
 
 - Derive layout from `Screen/width` and `Screen/height` **read back**, never from the values written. 40x30 cells at 320x240.
@@ -55,4 +59,5 @@ Sprite byte: `0x80` 2bpp, `0x40` foreground layer, `0x10/0x20` flip x/y, low nib
 - `uxn_test` output on failure: exact fault, resolved `@symbol+offset`, WST/RST hex dumps, zero-page non-zero bytes. Fix the named routine, not the symptom.
 - `tap.tal` (in this package's `tal/`) works in both modes: under the harness via 0xd0, and under vanilla `uxncli` printing real TAP lines. `tap-init` auto-detects which.
 - `uxn_ui_sim`'s grid maps 8x8 cells to characters via the ROM's font table (`fontSymbol` option, auto-discovered from `@font`/`@atkinson` labels); unknown non-blank tiles render as `▪`.
-- Assembly uses the built-in pure-JS assembler (byte-identical ROM and `.sym` output with the reference `uxnasm`, verified against opctest/screen/smoke/tally); no toolchain install is needed. The external `uxnasm` binary (`engine: 'uxnasm'`, located via `PI_UXN_UXNASM` or `PATH`) remains available for byte-for-byte parity checks against a specific uxnasm build.
+- Assembly engines (via `assemble()`, default `js`): the built-in pure-JS assembler is byte-identical with the reference `uxnasm` (verified against opctest/screen/smoke/tally) and needs no toolchain. `engine: 'uxnasm'` delegates to the external binary (`PI_UXN_UXNASM` or `PATH`). `engine: 'drifblim'` runs the vendored upstream drifblim ROM on the built-in VM — same result shape, `.sym`-compatible symbols, and it tracks upstream assembler behavior automatically.
+- The upstream toolchain ROMs (drifblim, uxnbal, uxnlin) are vendored in `vendor/roms/` and refreshed with `npm run update-roms`; `PI_UXN_ROMS_DIR` overrides the lookup directory. When they are absent, `uxn_lint` degrades to structural checks only and notes it.

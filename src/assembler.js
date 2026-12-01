@@ -7,6 +7,9 @@
  * API changes.
  */
 import { assembleTal } from "./uxntal.js";
+import { createMachine } from "./devices.js";
+import { runCliRom } from "./clitool.js";
+import { findToolchainRom } from "./roms.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import * as fs from "node:fs";
@@ -30,6 +33,7 @@ const execFileP = promisify(execFile);
  * @property {Map<number, string>} [symbols] - address -> label
  * @property {AssembleError[]} errors
  * @property {string} [stderr]
+ * @property {string} [stdout]
  */
 
 /**
@@ -119,12 +123,43 @@ export function parseAssemblerErrors(stderr, entryPath) {
 }
 
 /**
+ * Parse drifblim's diagnostics (`Message: detail in scope:LINE`) into
+ * structured errors; lines without a location fall back to the entry
+ * file with line 0. drifblim reports everything through Console/error,
+ * including its success line ("Assembled out.rom in N bytes."), which
+ * is skipped here.
+ * @param {string} stderr
+ * @param {string} entryPath
+ * @returns {AssembleError[]}
+ */
+export function parseDrifblimErrors(stderr, entryPath) {
+  /** @type {AssembleError[]} */
+  const errors = [];
+  for (const raw of stderr.split("\n")) {
+    const line = raw.trim();
+    if (!line || line.startsWith("Assembled ")) continue;
+    const match = /^(.*?) in ([^:]+):(\d+)$/.exec(line);
+    if (match) {
+      errors.push({
+        file: entryPath,
+        line: Number(match[3]),
+        message: `${match[1]} (${match[2]})`,
+      });
+    } else {
+      errors.push({ file: entryPath, line: 0, message: line });
+    }
+  }
+  return errors;
+}
+
+/**
  * Assemble a .tal file. Default engine is the built-in pure-JS assembler
  * (no toolchain needed); `engine: 'uxnasm'` delegates to the external
- * binary. Both produce the same result shape and, for well-formed input,
- * byte-identical ROM and .sym output.
+ * binary; `engine: 'drifblim'` runs the vendored upstream drifblim ROM
+ * on the built-in VM. All produce the same result shape and, for
+ * well-formed input, equivalent ROM and .sym output.
  * @param {string} entryPath
- * @param {{engine?: 'js' | 'uxnasm', uxnasmPath?: string, outPath?: string}} [options]
+ * @param {{engine?: 'js' | 'uxnasm' | 'drifblim', uxnasmPath?: string, outPath?: string, maxCycles?: number}} [options]
  * @returns {Promise<AssembleResult>}
  */
 export async function assemble(entryPath, options = {}) {
@@ -148,6 +183,9 @@ export async function assemble(entryPath, options = {}) {
       symbols: result.symbols,
       errors: [],
     };
+  }
+  if (engine === "drifblim") {
+    return assembleWithDrifblim(entryPath, romPath, options.maxCycles);
   }
   const assembler = findUxnasm(options.uxnasmPath);
   if (!assembler) {
@@ -185,4 +223,114 @@ export async function assemble(entryPath, options = {}) {
     ? parseSym(fs.readFileSync(symPath))
     : new Map();
   return { ok: true, romPath, romBytes: rom.length, symbols, errors };
+}
+
+/**
+ * Assemble with the vendored drifblim ROM on the built-in VM. The ROM
+ * reads the source and writes the .rom/.sym pair through the File
+ * device sandbox rooted at the entry file's directory (so ~include
+ * paths resolve like drifblim does upstream: relative to the working
+ * directory, not the including file), and the outputs are then moved to
+ * the requested romPath.
+ * @param {string} entryPath
+ * @param {string} romPath - destination for the assembled ROM
+ * @param {number} [maxCycles]
+ * @returns {AssembleResult}
+ */
+function assembleWithDrifblim(entryPath, romPath, maxCycles) {
+  const romFile = findToolchainRom("drifblim");
+  if (!romFile) {
+    return {
+      ok: false,
+      errors: [
+        {
+          file: entryPath,
+          line: 0,
+          message:
+            "drifblim.rom not vendored: run npm run update-roms or set PI_UXN_ROMS_DIR",
+        },
+      ],
+    };
+  }
+  const absEntry = path.resolve(entryPath);
+  const workDir = path.dirname(absEntry);
+  const outName = `pi-uxn-drifblim-${process.pid}-${Date.now()}.rom`;
+  const produced = path.join(workDir, outName);
+  const symProduced = `${produced}.sym`;
+  const machine = createMachine({ workDir, strict: false });
+  const result = runCliRom(
+    machine,
+    new Uint8Array(fs.readFileSync(romFile)),
+    [path.basename(absEntry), outName],
+    { maxCycles },
+  );
+  if (!result.ok) {
+    cleanup(produced, symProduced);
+    return {
+      ok: false,
+      errors: [
+        {
+          file: entryPath,
+          line: 0,
+          message: result.fault
+            ? `drifblim fault: ${result.fault.fault}`
+            : "drifblim run failed",
+        },
+      ],
+      stderr: result.stderr,
+    };
+  }
+  if (!fs.existsSync(produced)) {
+    cleanup(produced, symProduced);
+    const errors = parseDrifblimErrors(result.stderr, entryPath);
+    return {
+      ok: false,
+      errors:
+        errors.length > 0
+          ? errors
+          : [{ file: entryPath, line: 0, message: "assembly produced no ROM" }],
+      stderr: result.stderr,
+    };
+  }
+  const symFinal = `${romPath}.sym`;
+  moveTo(produced, romPath);
+  if (fs.existsSync(symProduced)) moveTo(symProduced, symFinal);
+  const rom = fs.readFileSync(romPath);
+  const symbols = fs.existsSync(symFinal)
+    ? parseSym(fs.readFileSync(symFinal))
+    : new Map();
+  return {
+    ok: true,
+    romPath,
+    romBytes: rom.length,
+    symbols,
+    errors: parseDrifblimErrors(result.stderr, entryPath),
+    stdout: result.stdout,
+    stderr: result.stderr || undefined,
+  };
+}
+
+/** @param {string[]} files */
+function cleanup(...files) {
+  for (const file of files) {
+    try {
+      fs.unlinkSync(file);
+    } catch {
+      /* nothing to clean */
+    }
+  }
+}
+
+/**
+ * Move a file, falling back to copy+unlink across filesystems.
+ * @param {string} from
+ * @param {string} to
+ */
+function moveTo(from, to) {
+  try {
+    fs.renameSync(from, to);
+  } catch {
+    fs.copyFileSync(from, to);
+    fs.unlinkSync(from);
+  }
 }
