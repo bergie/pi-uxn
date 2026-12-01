@@ -32,6 +32,16 @@ test("toolchain ROMs are vendored with valid metadata headers", () => {
     const rom = new Uint8Array(fs.readFileSync(romPath));
     assert.ok(hasMetadataHeader(rom), `${name}.rom metadata header`);
   }
+  assert.equal(findToolchainRom("nonexistent"), null);
+  // an explicit path that does not exist falls through to the vendored copy
+  assert.match(
+    String(findToolchainRom("uxnbal", "/nonexistent/path.rom")),
+    /vendor\/roms\/uxnbal\.rom$/,
+  );
+  assert.match(
+    String(findToolchainRom("drifblim")),
+    /vendor\/roms\/drifblim\.rom$/,
+  );
 });
 
 test("parseUxnlinOutput: warnings, summary and pass-through", () => {
