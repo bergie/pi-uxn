@@ -265,6 +265,61 @@ test("file: write and read back within the sandbox", () => {
   fs.rmSync(SANDBOX_DIR, { recursive: true, force: true });
 });
 
+test("file: stat writes exactly the requested length", () => {
+  const m = createMachine({ workDir: SANDBOX_DIR });
+  fs.mkdirSync(SANDBOX_DIR, { recursive: true });
+  fs.writeFileSync(path.join(SANDBOX_DIR, "note.txt"), "hi");
+  m.uxn.ram.set(Buffer.from("note.txt\0"), 0x0300);
+  m.uxn.dev[0xa8] = 0x03;
+  m.uxn.dev[0xa9] = 0x00;
+  m.file1.deo(0x09, 0); // open
+  m.uxn.dev[0xaa] = 0x00;
+  m.uxn.dev[0xab] = 0x01; // length* = 1
+  m.file1.deo(0x0b, 0x01);
+  m.uxn.dev[0xa4] = 0x03;
+  m.uxn.dev[0xa5] = 0x40; // stat* = 0x0340
+  m.uxn.ram[0x0340] = 0x00;
+  m.uxn.ram[0x0341] = 0xee; // guard byte
+  m.file1.deo(0x05, 0); // stat
+  const success = (m.uxn.dev[0xa2] << 8) | m.uxn.dev[0xa3];
+  assert.equal(success, 1);
+  assert.equal(m.uxn.ram[0x0340], 0x32); // '2' of the hex size "2"
+  assert.equal(m.uxn.ram[0x0341], 0xee); // length respected, guard intact
+  fs.rmSync(SANDBOX_DIR, { recursive: true, force: true });
+});
+
+test("file: sequential writes stream instead of truncating", () => {
+  const m = createMachine({ workDir: SANDBOX_DIR });
+  fs.mkdirSync(SANDBOX_DIR, { recursive: true });
+  const target = path.join(SANDBOX_DIR, "stream.bin");
+  m.uxn.ram.set(Buffer.from("stream.bin\0"), 0x0300);
+  m.uxn.dev[0xa8] = 0x03;
+  m.uxn.dev[0xa9] = 0x00;
+  m.uxn.dev[0xaa] = 0x00;
+  m.uxn.dev[0xab] = 0x01;
+  m.file1.deo(0x0b, 0x01);
+  m.uxn.dev[0xae] = 0x03;
+  m.uxn.dev[0xaf] = 0x10;
+  m.file1.deo(0x09, 0); // open
+  m.uxn.ram[0x0310] = 0x61; // 'a'
+  m.file1.deo(0x0f, 0);
+  m.uxn.ram[0x0310] = 0x62; // 'b'
+  m.file1.deo(0x0f, 0);
+  assert.equal(fs.readFileSync(target, "utf8"), "ab");
+  // reopening the name truncates on the next write
+  m.file1.deo(0x09, 0);
+  m.uxn.ram[0x0310] = 0x63; // 'c'
+  m.file1.deo(0x0f, 0);
+  assert.equal(fs.readFileSync(target, "utf8"), "c");
+  // reopening with the append flag set keeps existing content
+  m.file1.deo(0x09, 0);
+  m.uxn.dev[0xa7] = 0x01;
+  m.uxn.ram[0x0310] = 0x64; // 'd'
+  m.file1.deo(0x0f, 0);
+  assert.equal(fs.readFileSync(target, "utf8"), "cd");
+  fs.rmSync(SANDBOX_DIR, { recursive: true, force: true });
+});
+
 test("agent: plan/assert/done TAP flow", () => {
   const m = createMachine({});
   // plan 2

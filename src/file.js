@@ -34,9 +34,12 @@ export class FileDevice {
     this.pendingLength = 0;
     /** @type {boolean} guards against re-entrant vectors */
     this.busy = false;
+    /** @type {number | null} open write handle, null when idle */
+    this.writeFd = null;
   }
 
   reset() {
+    this.closeWrite();
     this.state = "idle";
     this.filepath = null;
     this.offset = 0;
@@ -84,7 +87,7 @@ export class FileDevice {
     };
     switch (port) {
       case 0x05: // stat* (DEO2 high byte written to 0x04, low to 0x05)
-        poke16(0x02, this.doStat(peek16(0x04), peek16(0x0b)));
+        poke16(0x02, this.doStat(peek16(0x04), this.pendingLength));
         this.fireVector();
         break;
       case 0x06: // delete
@@ -145,6 +148,7 @@ export class FileDevice {
    * @param {number} addr
    */
   doOpen(addr) {
+    this.closeWrite();
     this.state = "idle";
     this.offset = 0;
     this.filepath = this.resolvePath(addr);
@@ -226,7 +230,7 @@ export class FileDevice {
    */
   doWrite(addr, len, appendFlag) {
     if (!this.filepath) return 0;
-    let target = this.filepath;
+    const target = this.filepath;
     try {
       const st = fs.statSync(target);
       if (st.isDirectory()) return 1;
@@ -238,17 +242,29 @@ export class FileDevice {
       this.uxn.ram.subarray(addr & 0xffff, (addr & 0xffff) + capped),
     );
     try {
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      if (this.state !== "write" || appendFlag !== 0x01) {
-        fs.writeFileSync(target, data);
-      } else {
-        fs.appendFileSync(target, data);
+      if (this.writeFd === null) {
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        // First write after opening a name: append flag picks the mode,
+        // matching upstream ("ab" vs "wb"); writes then stream through
+        // the same handle until the name changes or the device resets.
+        this.writeFd = fs.openSync(target, appendFlag & 0x01 ? "a" : "w");
       }
-      this.state = "write";
-      this.offset += capped;
-      return capped;
+      return fs.writeSync(this.writeFd, data);
     } catch {
       return 0;
+    }
+  }
+
+  /** Close the pending write handle, if any (upstream keeps one open
+   *  write stream per device between name changes). */
+  closeWrite() {
+    if (this.writeFd !== null) {
+      try {
+        fs.closeSync(this.writeFd);
+      } catch {
+        /* already closed */
+      }
+      this.writeFd = null;
     }
   }
 

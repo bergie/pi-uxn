@@ -4,6 +4,9 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+- File device (0xa0/0xb0) spec conformance fixes, verified against upstream toolchain ROMs (drifblim, uxnbal, uxnlin) running on the built-in VM: `stat` now writes exactly `File/length` bytes (it previously misread the length port pair, spraying up to 256 bytes over ROM code), and `write` keeps a single open stream per opened name — first write truncates (or appends when the append byte is 0x01), subsequent writes continue sequentially until the name changes or the device resets, instead of truncating on every call.
+- File device (0xa0/0xb0) spec conformance fixes, verified against upstream toolchain ROMs (drifblim, uxnbal, uxnlin) running on the built-in VM: `stat` now writes exactly `File/length` bytes (it previously misread the length port pair, spraying up to 256 bytes over ROM code), and `write` keeps a single open stream per opened name — first write truncates (or appends when the append byte is 0x01), subsequent writes continue sequentially until the name changes or the device resets, instead of truncating on every call.
+
 ## [0.2.1] - 2026-11-28
 
 ## [0.2.0] - 2026-11-28
