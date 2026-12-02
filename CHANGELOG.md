@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-02
+
 - Upstream toolchain ROMs (drifblim, uxnbal, uxnlin by Devine Lu Linvega, MIT) are now vendored under `vendor/roms/` and run on the built-in VM, keeping linting and assembly current with upstream via ROM swaps instead of JS ports: `npm run update-roms` (new `scripts/update-toolchain-roms.mjs`) re-downloads and metadata-validates them; `PI_UXN_ROMS_DIR` overrides the lookup directory.
 - `uxn_lint` now also runs the vendored uxnlin (pattern linter) and uxnbal (stack effect validator) ROMs by default and reports their findings (`uxnlin: -- POP POP "POP2", in main, at file.tal:2`, `uxnbal: -- Imbalance: @main <rst>(+2) in BRK`); pass `upstream: false` to skip, and it degrades gracefully to structural checks when the ROMs are absent. New `src/toolchain.js` (runners + output parsers), `src/clitool.js` (headless console-tool driver implementing the upstream uxn2 CLI protocol: `Console/type = has_args` before boot, argument chars with type 0x2, `\n` separators 0x3, final `\n` 0x4).
 - `assemble()` gains `engine: 'drifblim'`: assembles via the vendored drifblim ROM on the built-in VM with the same result shape (ROM + `.sym` symbols parse with the existing parser). Includes resolve relative to the entry file's directory (drifblim's working-directory behavior), and drifblim's `.drifblim` project file in the source directory takes precedence over the console arguments, matching upstream.
