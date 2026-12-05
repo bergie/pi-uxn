@@ -172,11 +172,17 @@ class Source {
  * Two-pass Uxntal assembler.
  */
 class Assembler {
-  constructor() {
+  /**
+   * @param {{allowRewind?: boolean}} [options]
+   */
+  constructor(options = {}) {
     /** @type {Uint8Array} */
     this.data = new Uint8Array(0x10000);
     this.ptr = PAGE;
     this.length = 0;
+    /** deliberate multi-region layouts: pads to lower addresses are
+     *  legal (the write pointer rewinds over already-emitted regions) */
+    this.allowRewind = options.allowRewind ?? false;
     this.scope = "on-reset";
     /** @type {Map<string, {addr: number, refs: number}>} labels in definition order */
     this.labels = new Map();
@@ -249,7 +255,7 @@ class Assembler {
    */
   makelabel(name, setScope) {
     const full = name.startsWith("&") ? `${this.scope}/${name.slice(1)}` : name;
-    if (this.labels.size >= 0x400) return this.fail("Labels limit exceeded");
+    if (this.labels.size >= 0x1000) return this.fail("Labels limit exceeded");
     if (isInvalidName(full)) return this.fail("Label invalid");
     if (this.macros.has(full)) return this.fail("Label duplicate");
     if (this.labels.has(full)) return this.fail("Label duplicate");
@@ -265,7 +271,7 @@ class Assembler {
    * @returns {boolean}
    */
   makeref(label, rune, addr) {
-    if (this.refs.length >= 0x1000)
+    if (this.refs.length >= 0x2000)
       return this.fail("References limit exceeded");
     /** @type {string} */
     let name;
@@ -314,9 +320,10 @@ class Assembler {
   writebyte(b) {
     if (this.ptr < PAGE) return this.fail("Writing zero-page");
     if (this.ptr >= 0x10000) return this.fail("Writing outside memory");
-    if (this.ptr < this.length) return this.fail("Writing rewind");
+    if (!this.allowRewind && this.ptr < this.length)
+      return this.fail("Writing rewind");
     this.data[this.ptr++] = b & 0xff;
-    if (b & 0xff) this.length = this.ptr;
+    if (b & 0xff && this.ptr > this.length) this.length = this.ptr;
     return true;
   }
 
@@ -685,11 +692,11 @@ class Assembler {
 /**
  * Assemble a .tal file with the pure-JS assembler.
  * @param {string} entryPath
- * @param {{romPath: string, symPath: string}} out
+ * @param {{romPath: string, symPath: string, allowRewind?: boolean}} out
  * @returns {TalResult}
  */
 export function assembleTal(entryPath, out) {
-  const asm = new Assembler();
+  const asm = new Assembler({ allowRewind: out?.allowRewind ?? false });
   asm.filePath = path.resolve(entryPath);
   if (!asm.assembleFile(path.resolve(entryPath))) {
     return { ok: false, notes: asm.notes, errors: asm.errors };

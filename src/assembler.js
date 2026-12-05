@@ -159,7 +159,7 @@ export function parseDrifblimErrors(stderr, entryPath) {
  * on the built-in VM. All produce the same result shape and, for
  * well-formed input, equivalent ROM and .sym output.
  * @param {string} entryPath
- * @param {{engine?: 'js' | 'uxnasm' | 'drifblim', uxnasmPath?: string, outPath?: string, maxCycles?: number}} [options]
+ * @param {{engine?: 'js' | 'uxnasm' | 'drifblim', uxnasmPath?: string, outPath?: string, maxCycles?: number, allowRewind?: boolean}} [options]
  * @returns {Promise<AssembleResult>}
  */
 export async function assemble(entryPath, options = {}) {
@@ -174,6 +174,7 @@ export async function assemble(entryPath, options = {}) {
     const result = assembleTal(entryPath, {
       romPath,
       symPath: romPath + ".sym",
+      allowRewind: options.allowRewind ?? false,
     });
     if (!result.ok) return { ok: false, errors: result.errors };
     return {

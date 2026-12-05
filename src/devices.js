@@ -202,9 +202,13 @@ export class ConsoleDevice {
    * a time, the way uxncli does for arguments and stdin.
    * @param {number[] | string} bytes
    * @param {0x01 | 0x02 | 0x03 | 0x04} type - 1 stdin, 2 argument, 3 spacer, 4 arg-end
+   * @param {number} [maxCycles=16_000_000] per-byte vector cycle budget — real
+   *   ROM work like a lines-rebuild over a 40 KB buffer legitimately exceeds
+   *   the 1M default, and a swallowed cycle-limit trap leaves the machine
+   *   mid-routine and masquerades as a stack leak
    * @returns {{cycleCount: number}}
    */
-  sendInput(bytes, type) {
+  sendInput(bytes, type, maxCycles = 16_000_000) {
     const list =
       typeof bytes === "string"
         ? [...bytes].map((c) => c.charCodeAt(0))
@@ -213,7 +217,7 @@ export class ConsoleDevice {
     for (const byte of list) {
       this.uxn.dev[0x12] = byte & 0xff;
       this.uxn.dev[0x17] = type;
-      const res = this.uxn.evalVector(this.vector);
+      const res = this.uxn.evalVector(this.vector, maxCycles);
       cycles += res.cycleCount;
       if (this.uxn.exitRequest >= 0) break;
     }

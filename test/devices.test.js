@@ -387,3 +387,20 @@ test("file: vector fires after a completed read", () => {
   assert.deepEqual(m.console.stdout, [0x41]);
   fs.rmSync(SANDBOX_DIR, { recursive: true, force: true });
 });
+
+test("sendInput honors a per-byte cycle budget", () => {
+  const m = createMachine({});
+  // Console vector at 0x0200: an intentional infinite loop (JMP $0)
+  m.uxn.ram.set([0x0c, 0x00, 0x00], 0x0200); // !0200
+  m.uxn.dev[0x10] = 0x02;
+  m.uxn.dev[0x11] = 0x00;
+  m.console.sendInput("x", 0x01, 5_000);
+  // the default budget is 16M; a tight budget surfaces via cycleCount
+  assert.ok(m.uxn.cycleCount <= 5_000 + 8);
+  const m2 = createMachine({});
+  m2.uxn.ram.set([0x00], 0x0200); // BRK
+  m2.uxn.dev[0x10] = 0x02;
+  m2.uxn.dev[0x11] = 0x00;
+  const res = m2.console.sendInput("x", 0x01);
+  assert.equal(res.cycleCount, 1);
+});

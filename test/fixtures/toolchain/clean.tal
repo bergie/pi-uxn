@@ -16,4 +16,7 @@
 @text "made 20 "by 20 "drifblim 0a 00
 
 @<print> ( text* -- )
-	&>w LDAk .Console/write DEO INC2 LDAk ?&>w POP2 JMP2r
+	@print-loop
+		LDAk .Console/write DEO
+		INC2 LDAk ?print-loop
+	POP2 JMP2r

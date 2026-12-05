@@ -143,6 +143,46 @@ test("pads absolute and relative, and trailing zeros trim", () => {
   assert.equal(rom[5], 0x05);
 });
 
+test("allowRewind permits multi-region layouts", async () => {
+  const tal = tmp("rewind.tal");
+  // a region at a low address after a higher one: the pointer rewinds
+  fs.writeFileSync(tal, "|0100 BRK |9000 #12 BRK |2000 #34 BRK\n");
+  const strict = assembleTal(tal, {
+    romPath: tmp("rewind-strict.rom"),
+    symPath: tmp("rewind-strict.rom.sym"),
+  });
+  assert.equal(strict.ok, false);
+  const relaxed = assembleTal(tal, {
+    romPath: tmp("rewind-relaxed.rom"),
+    symPath: tmp("rewind-relaxed.rom.sym"),
+    allowRewind: true,
+  });
+  assert.equal(relaxed.ok, true, JSON.stringify(relaxed.errors));
+  // monotonic length: the later rewind does not shrink the tracked end
+  const rom = fs.readFileSync(tmp("rewind-relaxed.rom"));
+  assert.equal(rom.length, 0x9002 - 0x100); // through the |9000 LIT operand
+  assert.equal(rom[0x9001 - 0x100], 0x12);
+  assert.equal(rom[0x2001 - 0x100], 0x34);
+  // and through assemble() options
+  const viaAsm = await assemble(tal, { engine: "js", allowRewind: true });
+  assert.equal(viaAsm.ok, true, JSON.stringify(viaAsm.errors));
+});
+
+test("label and reference limits fit large multi-module flats", () => {
+  // 1,100 labels: over the old 0x400 cap, inside the 0x1000 one — the
+  // edit.rom flat carries ~1,355 labels plus ~1,000 lambdas
+  const parts = ["|0100"];
+  for (let i = 0; i < 1100; i++) parts.push(`@l${i} #01 BRK`);
+  parts.push("BRK");
+  const tal = tmp("many-labels.tal");
+  fs.writeFileSync(tal, parts.join("\n") + "\n");
+  const result = assembleTal(tal, {
+    romPath: tmp("many-labels.rom"),
+    symPath: tmp("many-labels.rom.sym"),
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.errors));
+});
+
 test("error cases surface with file and line", () => {
   const cases = [
     ["|0100 @x DUP @x BRK\n", "Label duplicate"],
