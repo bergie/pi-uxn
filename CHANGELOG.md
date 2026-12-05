@@ -3,6 +3,8 @@
 All notable changes to this project are documented in this file.
 
 ## [Unreleased]
+
+## [0.3.1] - 2026-12-05
 - `assembleTal`/`assemble` accept `allowRewind: true` for deliberate multi-region layouts where pads rewind the write pointer to lower addresses (e.g. an editor ROM emitting code into the 0x0100 band, data into 0x9400, then rewinding to fill 0x3100): the rewind guard is skipped and the tracked ROM length only grows, so the output file covers the highest written address. Also raised the assembler's label and reference tables to 0x1000 labels / 0x2000 references — a large multi-module flat (an editor with ~1,355 labels plus ~1,000 lambdas) overflowed the 0x400/0x1000 caps. Rewind still faults by default. New tests: multi-region rewind round-trip, the label-limit fit.
 - `ConsoleDevice.sendInput(bytes, type, maxCycles = 16_000_000)` takes a per-byte vector cycle budget: real ROM work like a lines-rebuild over a 40 KB buffer legitimately exceeds the default 1M-cycle eval budget, and a swallowed cycle-limit trap leaves the machine mid-routine, masquerading as a stack leak. Test covers a tight budget on an infinite-loop vector.
 - `test/fixtures/toolchain/clean.tal` updated for the vendored uxnlin's current rule set (sublabel jumps flag as `Mismatch`; the print loop uses a plain label now) — the toolchain test had been failing at HEAD since the ROM update.
