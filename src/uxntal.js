@@ -486,12 +486,15 @@ class Assembler {
     let ok = true;
     for (;;) {
       const token = src.nextToken();
-      if (token === null) break;
       if (src.tokenError) {
+        // nextToken signals an oversized token by returning null with
+        // tokenError set (the C reference errors inside walkfile); check
+        // it before the end-of-input break or the failure is lost
         this.token = "<token>";
         ok = this.fail("Token size exceeded");
         break;
       }
+      if (token === null) break;
       this.token = token;
       if (!this.parse(token, src)) {
         ok = false;
