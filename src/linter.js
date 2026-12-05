@@ -13,6 +13,7 @@
  *   SUSPECT_REL_JUMP        (warn)   - ,&label JCN where ?&label is canonical
  */
 import * as fs from "node:fs/promises";
+import * as fsSync from "node:fs";
 import * as path from "node:path";
 
 /**
@@ -125,7 +126,14 @@ export async function lint(entryPath, options = {}) {
       for (let t = 0; t < tokens.length; t++) {
         const token = tokens[t];
         if (token.startsWith("~") && token.length > 1) {
-          await visit(path.resolve(path.dirname(resolved), token.slice(1)));
+          // try including-file-relative, then process-CWD-relative
+          // (the Drifblim include convention — mirrors uxntal.js)
+          const inc = token.slice(1);
+          const byFile = path.resolve(path.dirname(resolved), inc);
+          const target = fsSync.existsSync(byFile)
+            ? byFile
+            : path.resolve(inc);
+          await visit(target);
           continue;
         }
         if (token.startsWith("|")) {

@@ -442,15 +442,34 @@ class Assembler {
   }
 
   /**
+   * Resolve a `~include` path: try including-file-relative first (the JS
+   * assembler convention), then process-CWD-relative (the Drifblim
+   * convention — drifblim trees like Volvelle's are written CWD-relative,
+   * so their modules nest under directories that only exist relative to
+   * the assembly root). Returns the first candidate that exists, else the
+   * file-relative one so the read error surfaces with the expected path.
+   * @param {string} includePath
+   * @param {string} baseDir - the including file's directory
+   * @returns {string} absolute path
+   */
+  resolveInclude(includePath, baseDir) {
+    const byFile = path.resolve(baseDir, includePath);
+    if (fs.existsSync(byFile)) return byFile;
+    const byCwd = path.resolve(includePath);
+    if (fs.existsSync(byCwd)) return byCwd;
+    return byFile;
+  }
+
+  /**
    * Assemble one file into the shared state (used for `~include` too).
    * @param {string} filePath
    * @param {string} [includeBase] - directory to resolve the path against
    * @returns {boolean}
    */
   assembleFile(filePath, includeBase) {
-    const resolved = path.resolve(
-      includeBase ?? path.dirname(this.filePath),
+    const resolved = this.resolveInclude(
       filePath,
+      includeBase ?? path.dirname(this.filePath),
     );
     let bytes;
     try {
