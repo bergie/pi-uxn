@@ -208,6 +208,24 @@ test("error cases surface with file and line", () => {
   }
 });
 
+test("oversized token fails loudly, not silently", () => {
+  // A token longer than 0x2f chars (the C uxnasm token buffer) must
+  // surface "Token size exceeded"; it used to end pass 1 silently,
+  // leaving later labels unregistered ("Label unknown" instead).
+  const src =
+    "|0100 @main ;t-a BRK\n" +
+    '@t-a "' + "x".repeat(47) + " 00\n" +
+    '@t-b "short 00\n';
+  const tal = tmp("tok.tal");
+  fs.writeFileSync(tal, src);
+  const result = assembleTal(tal, {
+    romPath: tmp("tok.rom"),
+    symPath: tmp("tok.rom.sym"),
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.errors[0].message, /Token size exceeded/);
+});
+
 test("relative jump range check", () => {
   const far = tmp("far.tal");
   const body = ["|0100 @on-reset ( -- ) !forward BRK"];
