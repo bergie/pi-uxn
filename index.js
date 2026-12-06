@@ -10,6 +10,7 @@
  */
 import { Type } from "typebox";
 import { lint } from "./src/linter.js";
+import { stackLintSource } from "./src/stacklint.js";
 import { runTests, uiSim, lintPass } from "./src/runner.js";
 import { inspectRom } from "./src/inspector.js";
 import { runUxnlin, runUxnbal } from "./src/toolchain.js";
@@ -96,7 +97,7 @@ export default function (pi) {
     name: "uxn_lint",
     label: "Uxn Lint",
     description:
-      "Statically lint a .tal file and its ~include tree: stack signatures, zero-page placement, metadata header, module size, suspicious jumps. Also runs the vendored upstream ROM linters on the built-in VM: uxnlin (redundant/unsafe pattern rules) and uxnbal (declared stack effects vs actual routine balance). Run this before assembling.",
+      "Statically lint a .tal file and its ~include tree: stack signatures, zero-page placement, metadata header, module size, suspicious jumps. If the source assembles, also runs whole-program stack-effect inference over the ROM (UNDERFLOW, SIGNATURE_MISMATCH, FLAG_HIGH_BYTE, INDIRECT_CALL). Also runs the vendored upstream ROM linters on the built-in VM: uxnlin (redundant/unsafe pattern rules) and uxnbal (declared stack effects vs actual routine balance). Run this before assembling.",
     parameters: Type.Object({
       entryFile: Type.String({ description: "Path to the entry .tal file" }),
       mode: Type.Optional(
@@ -131,15 +132,32 @@ export default function (pi) {
         upstream = { uxnlin, uxnbal };
         upstreamLines = formatUpstream(uxnlin, uxnbal);
       }
-      const header =
+      const headerParts = [
         violations.length === 0
           ? `OK (${result.files} ${result.files === 1 ? "file" : "files"}, ${result.routines} ${result.routines === 1 ? "routine" : "routines"} checked)`
-          : formatLint(violations);
+          : formatLint(violations),
+      ];
+      // whole-program stack-effect inference over the assembled ROM
+      // (skipped when the source does not assemble — the assembler's
+      // own errors are reported by uxn_test)
+      /** @type {import('./src/stacklint.js').StackLintResult | null} */
+      let stack = null;
+      try {
+        stack = await stackLintSource(params.entryFile);
+      } catch {
+        stack = null;
+      }
+      if (stack && stack.violations.length > 0) {
+        const fmt = stack.violations
+          .map((v) => `${v.file}:${v.line} [${v.rule}] ${v.message}`)
+          .join("\n");
+        headerParts.push(fmt);
+      }
       return {
         content: [
-          { type: "text", text: [header, ...upstreamLines].join("\n") },
+          { type: "text", text: [...headerParts, ...upstreamLines].join("\n") },
         ],
-        details: { violations, errorCount: errors, upstream },
+        details: { violations, errorCount: errors, upstream, stack: stack ? { count: stack.violations.length } : null },
       };
     },
   });

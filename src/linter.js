@@ -11,6 +11,8 @@
  *                                      must be ;meta #06 DEO2
  *   MODULE_TOO_LARGE        (warn)   - single .tal file over 200 non-blank lines
  *   SUSPECT_REL_JUMP        (warn)   - ,&label JCN where ?&label is canonical
+ *   BARE_LABEL_STORE        (error)  - bare label before STZ/STA/LDZ/LDA:
+ *                                      the assembler compiles it as a jump
  */
 import * as fs from "node:fs/promises";
 import * as fsSync from "node:fs";
@@ -74,7 +76,7 @@ export function tokenizeLine(line, inComment = false) {
  * Does a token represent real executable content (an opcode)?
  * @param {string} token
  */
-function isOpcode(token) {
+export function isOpcode(token) {
   return /^(BRK|LIT|INC|POP|NIP|SWP|ROT|DUP|OVR|EQU|NEQ|GTH|LTH|JMP|JCN|JSR|STH|LDZ|STZ|LDR|STR|LDA|STA|DEI|DEO|ADD|SUB|MUL|DIV|AND|ORA|EOR|SFT)(2|r|k|kr|rk|2k|2r|2kr)?$/.test(
     token,
   );
@@ -121,8 +123,7 @@ export async function lint(entryPath, options = {}) {
         });
       }
       const { tokens, commentText } = tokenizeLine(raw, inComment);
-      inComment =
-        tokens.length > 0 ? checkOpenComment(raw, inComment) : inComment;
+      inComment = checkOpenComment(raw, inComment);
       for (let t = 0; t < tokens.length; t++) {
         const token = tokens[t];
         if (token.startsWith("~") && token.length > 1) {
@@ -170,6 +171,23 @@ export async function lint(entryPath, options = {}) {
             message: `${token} JCN: the canonical form is ?${token.slice(2)} (JCI)`,
           });
         }
+        // a bare label followed by a load/store rune: the assembler
+        // compiles a bare label as a JUMP, silently corrupting the flow
+        // (the intended rune was .label for a zero-page cell)
+        if (
+          /^[a-z][\w-]*$/.test(token) &&
+          !isOpcode(token) &&
+          tokens[t + 1] &&
+          /^(STZ2?|STA2?|LDZ2?|LDA2?)$/.test(tokens[t + 1])
+        ) {
+          violations.push({
+            file: resolved,
+            line: lineNo,
+            rule: "BARE_LABEL_STORE",
+            severity: "error",
+            message: `bare ${token} before ${tokens[t + 1]}: a bare label compiles as a jump — did you mean .${token}?`,
+          });
+        }
       }
       void commentText;
     }
@@ -189,7 +207,7 @@ export async function lint(entryPath, options = {}) {
  * @param {string} raw
  * @param {boolean} inComment
  */
-function checkOpenComment(raw, inComment) {
+export function checkOpenComment(raw, inComment) {
   let depth = inComment ? 1 : 0;
   for (const ch of raw) {
     if (ch === "(") depth++;
