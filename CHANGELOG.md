@@ -3,6 +3,8 @@
 All notable changes to this project are documented in this file.
 
 ## [Unreleased]
+
+## [0.4.0] - 2026-12-07
 - Whole-program stack-effect inference (`src/stacklint.js`): decodes the assembled ROM, walks every routine, and infers each routine's net stack effect by fixpoint over direct call sites — including calls through zero-page jump tables (the fill `LIT2 <fn>; LIT <cell>; STZ2` pattern is pre-scanned so `.k-jt-recv LDZ2 JSR2` indirect calls resolve statically). Flags `UNDERFLOW` (the stack consumed below the declared argument count), `SIGNATURE_MISMATCH` (the declared `( a* b* -- c )` comment vs the inferred net, skipped when the comment uses ambiguous bare tokens), `EXIT_DIVERGENCE` (returns leave different stack depths), and `PATH_DIVERGENCE` (conditional branches merge with different depths — one path leaks). The linter's comment-state tracking was also fixed: the `inComment` recompute was gated on `tokens.length > 0`, so any line whose tokens were fully inside a multi-line comment left the comment state stale for the rest of the file — the source linter and the new routine collection were both affected.
 - New linter rule `BARE_LABEL_STORE` (error): a bare label immediately before `STZ`/`STA`/`LDZ`/`LDA` (and their short/keep variants) is flagged — the assembler compiles a bare label as a jump rune, silently corrupting the flow; the intended rune was `.label` for a zero-page cell. Catches the `d-top STZ2` vs `.d-top STZ2` class of bugs.
 - `uxn_lint` now runs the stack-effect inference when the source assembles, appending the findings to its report.
