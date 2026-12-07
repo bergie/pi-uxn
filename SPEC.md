@@ -8,7 +8,7 @@ pi-uxn is a Pi coding-harness extension and companion agent skill designed to ma
 1.1 Core Design Objectives
  * Single-Turn Verification: Collapse assembling (.tal -> .rom + .sym), static linting, headless TAP testing, and UI simulation into structured Pi tool calls so the agent never burns turns parsing verbose shell output or simulating stacks in chain-of-thought.
  * Symbol-Aware Diagnostics: Map runtime faults (Working-stack underflow, Return-stack overflow, cycle budget exhaustion) directly to .sym routine names and source offsets, returning exact stack and zero-page snapshots.
- * Headless 8x8 Grid & Framebuffer Inspection: Simulate Varvara's Screen (0x20), Controller (0x80), Mouse (0x90), File (0xa0/0xb0), and Datetime (0xc0) devices headlessly. Return compact 40x30 ASCII/Unicode cell grids (at 320x240) by hashing drawn 8x8 tiles against glyph tables, avoiding vision-model round-trips while supporting optional 2-tone PNG export.
+ * Headless 8x8 Grid & Framebuffer Inspection: Simulate Varvara's Screen (0x20), Controller (0x80), Mouse (0x90), File (0xa0/0xb0), and Datetime (0xc0) devices headlessly. Return compact 40x30 ASCII/Unicode cell grids (at 320x240) by hashing drawn 8x8 tiles against glyph tables, avoiding vision-model round-trips while supporting optional 2-tone/4-color PNG or full-resolution netpbm export.
  * Reserved Device Instrumentation: Use Varvara's reserved device page 0xd0 (AgentTest) for zero-overhead TAP event logging, automatic subroutine stack-leak detection, and memory snapshots without polluting Console (0x10) streams.
  * Extensible Device Bus: Isolate Varvara device handlers behind a clean 16-byte page registration interface (0x00–0xf0) so Volvelle host bridges (e.g., /sys virtual filesystem or NoFlo/MicroFlo sidecar ports on 0xe0) can be mounted in Stage 2 without modifying the Uxn CPU core.
 2. Package Architecture & File Layout
@@ -19,7 +19,7 @@ pi-uxn/
 ├── src/
 │   ├── cpu.js                # Pure Uxn 16-bit/8-bit stack VM (256 opcodes, 64KB RAM, WST/RST)
 │   ├── devices.js            # Pluggable 16-port Varvara device bus & base device implementations
-│   ├── screen.js             # Dual-layer (bg/fg) pixel framebuffer, sprite blender, 8x8 cell hash & PNG encoder
+│   ├── screen.js             # Dual-layer (bg/fg) pixel framebuffer, sprite blender, 8x8 cell hash & PNG/netpbm encoders
 │   ├── file.js               # Sandboxed Varvara File device (0xa0 & 0xb0) mapped to temp/project dir
 │   ├── agent-device.js       # Reserved 0xd0 AgentTest device (TAP, stack-depth assertions, mem dump)
 │   ├── uxntal.js             # Zero-dependency two-pass Uxntal assembler (default assemble() engine)
@@ -103,7 +103,8 @@ Each 16-byte device page (0x00, 0x10, ..., 0xf0) binds a handler object implemen
    * 0x2f: sprite — blits 1bpp (bit 7 = 0) or 2bpp (bit 7 = 1) 8x8 tile from addr* with flip X (bit 4), flip Y (bit 5), layer (bit 6), and 16-entry color blending lookup table (val & 0x0f). Blend colors divisible by 5 (0, 5, a, f) leave color-0 pixels transparent; the foreground layer treats color 0 as transparent.
    * Dirty & Frame Metrics: Tracks dirtyPixelCount and drawOpsCount per Screen/vector* invocation so the harness can assert that idle frames perform zero redundant drawing.
    * 8x8 Cell Grid Extraction (dumpCellGrid(glyphMap)): Divides the composited width x height framebuffer into (width / 8) x (height / 8) cells (40x30 at 320x240). Computes a 64-bit FNV-1a hash of each 8x8 cell's 2-bit pixel pattern (normalizing inverted selection cells by mapping (c ^ 1) or background/foreground contrast) and maps known glyph hashes to UTF-8 characters, unknown non-blank tiles to ▪, and blank cells to spaces.
-   * 2-Tone / 4-Color PNG Export (toPngBuffer(mode)): Zero-dependency uncompressed/zlib (node:zlib deflateSync) PNG encoder supporting 'theme' (4-color RGB from System 0x08–0x0d or .theme file) and 'monochrome' (colors 0,2 -> #000000, 1,3 -> #ffffff).
+   * 2-Tone / 4-Color PNG Export (toPngBuffer(mode)): Zero-dependency uncompressed/zlib (node:zlib deflateSync) PNG encoder supporting 'theme' (4-color RGB from System 0x08–0x0d or .theme file) and 'monochrome' (colors 0,2 -> #000000, 1,3 -> #ffffff). A 12-char hex themeHex overrides the palette in either mode.
+   * Full-Resolution netpbm Export (toPpmBuffer(mode)): Binary PPM (P6, maxval 255) of the composited screen — an ASCII header followed by raw RGB bytes, trivially decodable by agent scripts without a zlib/chunk parser; shares resolvePalette() (themeHex / monochrome / device palette) with the PNG encoder.
  * Controller (0x80–0x8f):
    * 0x80/0x81: vector*.
    * 0x82: button bitmask (0x01 Ctrl/A, 0x02 Alt/B, 0x04 Shift/Select, 0x08 Home/Start, 0x10 Up, 0x20 Down, 0x40 Left, 0x80 Right).
@@ -185,6 +186,7 @@ When loaded by Pi, pi-uxn registers four tools and an optional auto-check hook.
  * >} [events=[]]
  * @property {string} [fontSymbol] - Optional .sym label of 8x8 1bpp font table for ASCII grid mapping
  * @property {string} [pngOutPath] - Optional path to write PNG screenshot
+ * @property {string} [ppmOutPath] - Optional path to write a full-resolution binary netpbm (PPM P6) screenshot
  * @property {string} [workDir]
  */
 
@@ -192,11 +194,11 @@ When loaded by Pi, pi-uxn registers four tools and an optional auto-check hook.
    * Boots the ROM at 0x0100, verifies ;meta #06 DEO2 registration, and runs initial Screen/vector*.
    * Replays events sequentially, invoking Controller/vector*, Mouse/vector*, and Screen/vector* per step.
    * Runs 3 idle Screen/vector* ticks after the last event and records idleDrawOps (flagging a warning if idleDrawOps > 0, enforcing battery/e-ink no-redraw-when-idle discipline).
-   * Renders the (width/8) x (height/8) character grid (40x30 at 320x240) and optional PNG.
+   * Renders the (width/8) x (height/8) character grid (40x30 at 320x240) and optional PNG/netpbm screenshots.
  * Output:
    * Metadata summary (name, fields, actualSize, idleDrawOps).
    * Framed 40x30 ASCII/Unicode screen grid (only ~1.3 KB / ~350 tokens).
-   * Optional PNG path confirmation.
+   * Optional PNG/PPM path confirmation.
 4. uxn_inspect_rom
  * Input: { romPath: string }
  * Behavior: Parses the static ROM binary without executing it, validating the a0 hb lb 80 06 37 header signature, extracting the @meta text lines, version byte, field tags (0x56 Varvara version, 0x83 24x24 icon, 0xa0 manifest, 0xf0 muxn), and icon dimensions.
@@ -226,7 +228,7 @@ Loaded into Pi context when working with .tal files (kept under 1,800 tokens):
  * Milestone 1 — CPU & Core Devices (src/cpu.js, src/devices.js, src/file.js):
    * Verify all 256 opcode variants, keep/short/return stack semantics, wrap-around behavior, and System/expansion (fill/cpyl/cpyr) using node:test against reference Uxn opcode test vectors.
  * Milestone 2 — Screen Renderer & Grid Hasher (src/screen.js):
-   * Verify 1bpp/2bpp sprite blitting, flipping, 16-entry color blending, two-layer compositing, monochrome fallback mapping, 40x30 cell grid extraction, and PNG output.
+   * Verify 1bpp/2bpp sprite blitting, flipping, 16-entry color blending, two-layer compositing, monochrome fallback mapping, 40x30 cell grid extraction, and PNG/PPM output.
  * Milestone 3 — Assembler, Linter & 0xd0 AgentTest (src/assembler.js, src/linter.js, src/agent-device.js, tal/tap.tal):
    * Verify uxnasm + .sym symbolication, stack-leak detection via 0xd3/0xd4, and static lint rules.
  * Milestone 4 — Pi Extension & Skill Integration (index.js, skills/uxn-varvara/SKILL.md):

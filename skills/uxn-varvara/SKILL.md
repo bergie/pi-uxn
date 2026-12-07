@@ -11,7 +11,7 @@ Write ROMs in Uxntal, verify with the pi-uxn tools — never burn turns on verbo
 
 1. **`uxn_lint`** the entry `.tal` (mode `app` for full applications, `lib` for modules) before assembling. Beyond the structural checks it also runs the vendored upstream linter ROMs on the built-in VM by default: uxnlin (redundant/unsafe token patterns, e.g. `uxnlin: -- POP POP "POP2", in main, at file.tal:2`) and uxnbal (declared stack signatures vs actual balance, e.g. `uxnbal: -- Imbalance: @main <rst>(+2) in BRK`). Fix those before assembling; pass `upstream: false` to skip them.
 2. **`uxn_test`** model/parser/library code: a `*-test.tal` ROM that `~includes` `tal/tap.tal` and drives the code under test with `tap-plan` / `tap-is` / `tap-mark` / `tap-check` / `tap-done`.
-3. **`uxn_ui_sim`** screens: replays key/mouse/frame events and returns a 40x30 character grid of the 320x240 screen plus an idle-redraw warning. Use it instead of screenshots.
+3. **`uxn_ui_sim`** screens: replays key/mouse/frame events and returns a 40x30 character grid of the 320x240 screen plus an idle-redraw warning. Use it instead of screenshots. For pixel-level checks the grid can't answer, pass `ppmOutPath` to get a full-resolution binary netpbm (P6) screenshot — raw RGB after an ASCII header, decodable in a few script lines without a PNG/zlib parser.
 4. Generate `.chr`/`.icn` glyph assets with small Node scripts when needed.
 
 ## Varvara ports (page + offset)
