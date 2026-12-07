@@ -164,11 +164,15 @@ export function parseDrifblimErrors(stderr, entryPath) {
  */
 export async function assemble(entryPath, options = {}) {
   const engine = options.engine ?? "js";
+  // The default output path is unique per call: two engines comparing
+  // their outputs in one process must never share a file (the js engine
+  // would silently overwrite the other engine's result before the
+  // caller reads it back).
   const romPath =
     options.outPath ??
     path.join(
       os.tmpdir(),
-      `pi-uxn-${path.basename(entryPath, ".tal")}-${process.pid}.rom`,
+      `pi-uxn-${path.basename(entryPath, ".tal")}-${engine}-${process.pid}-${Math.random().toString(36).slice(2, 8)}.rom`,
     );
   if (engine === "js") {
     const result = assembleTal(entryPath, {
@@ -292,6 +296,20 @@ function assembleWithDrifblim(entryPath, romPath, maxCycles) {
           : [{ file: entryPath, line: 0, message: "assembly produced no ROM" }],
       stderr: result.stderr,
     };
+  }
+  // Drifblim's emit loop writes the byte at head/boundary (one past the
+  // assembled rom, i.e. 0x00) before its exit compare fires, so it always
+  // appends one trailing 0x00 to the file — under uxncli and this VM
+  // alike. Strip it when the reported size confirms the extra byte, so
+  // the engine's output stays byte-identical with the js/uxnasm engines.
+  const reported = /in (\d+) bytes/.exec(`${result.stdout}\n${result.stderr}`);
+  const produced0 = fs.readFileSync(produced);
+  if (
+    reported &&
+    produced0.length === Number(reported[1]) + 1 &&
+    produced0[produced0.length - 1] === 0x00
+  ) {
+    fs.truncateSync(produced, Number(reported[1]));
   }
   const symFinal = `${romPath}.sym`;
   moveTo(produced, romPath);
