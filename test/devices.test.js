@@ -338,6 +338,7 @@ test("file: sequential writes stream instead of truncating", () => {
 
 test("agent: plan/assert/done TAP flow", () => {
   const m = createMachine({});
+  assert.ok(m.agent);
   // plan 2
   m.uxn.dev[0xd0] = 0x00;
   m.uxn.dev[0xd1] = 0x02;
@@ -357,6 +358,7 @@ test("agent: plan/assert/done TAP flow", () => {
 
 test("agent: stack mark/check detects leaks", () => {
   const m = createMachine({});
+  assert.ok(m.agent);
   m.agent.deo(0x01, 0x01); // plan 1
   // simulate: mark with wst=2 rst=1
   m.uxn.wstPtr = 2;

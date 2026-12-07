@@ -135,6 +135,10 @@ export async function runTests(entryPath, options = {}) {
     workDir: options.workDir ?? ".",
     strict: options.strict !== false,
   });
+  // created with the default options, so the AgentTest device is attached
+  const agent = /** @type {NonNullable<typeof machine.agent>} */ (
+    machine.agent
+  );
   machine.uxn.setSymbols(asm.symbols);
   const rom = (await import("node:fs")).readFileSync(asm.romPath);
   machine.loadRom(new Uint8Array(rom));
@@ -149,7 +153,6 @@ export async function runTests(entryPath, options = {}) {
     stderr: stderr || undefined,
   };
 
-  const agent = machine.agent;
   const tapLines = tapFromAgent(agent.events);
   const agentTap = parseTap(tapLines.join("\n"));
   // Console/write (0x18) TAP lines count too: a ROM may emit plain TAP
@@ -275,6 +278,10 @@ export async function uiSim(entryPath, options = {}) {
     height: options.height ?? 240,
     lockSize: options.lockSize ?? true,
   });
+  // created with the default options, so the AgentTest device is attached
+  const agent = /** @type {NonNullable<typeof machine.agent>} */ (
+    machine.agent
+  );
   machine.uxn.setSymbols(asm.symbols);
   const rom = (await import("node:fs")).readFileSync(asm.romPath);
   machine.loadRom(new Uint8Array(rom));
