@@ -3,6 +3,8 @@
 All notable changes to this project are documented in this file.
 
 ## [Unreleased]
+
+## [0.5.0] - 2026-12-08
 - Stock-toolchain parity verified end-to-end and locked in by three new suites (skip gracefully when the binaries are absent): the full fixture corpus assembles byte-identically (ROM and `.sym`) through `assemble()` with the external stock `uxnasm` vs the built-in JS engine; the vendored drifblim/uxnlin/uxnbal console ROMs produce identical stdout/stderr/exit codes under the built-in VM and stock `uxncli`; and tap.tal's vanilla mode prints the same TAP lines under both. `PI_UXN_UXNCLI` (new) overrides the uxncli lookup, mirroring `PI_UXN_UXNASM`.
 - `runCliRom` now matches uxn2.c `main()`/`console_input()` byte-for-byte in behavior: `Console/type` = has_args only when arguments follow (a no-arg ROM such as a TAP suite no longer sees the interactive flag), and every argument is delivered unconditionally — a tool that halts itself (System/state) mid-stream still receives the remaining Console vectors, each byte setting `Console/read` + `Console/type` before the eval. Previously a mid-stream halt swallowed the remaining arguments, so multi-file uxnlin runs diverged from stock uxncli.
 - `Uxn.evalVector` gains an `ignoreHalt` option for that console loop: vectors keep firing after the ROM has halted, and the pending exit code survives unless the vector writes a new one (uxn2's bare `dev[0x0f]` semantics). Default behavior is unchanged for every other caller.
