@@ -3,6 +3,7 @@
 All notable changes to this project are documented in this file.
 
 ## [Unreleased]
+- `uxn_ui_sim` accepts `ppmOutPath` alongside `pngOutPath`: writes the composited screen as a full-resolution binary netpbm PPM (P6, maxval 255) — an ASCII header followed by raw RGB bytes that agents can decode with a trivial script instead of a PNG/zlib parser. New `ScreenDevice.toPpmBuffer()` shares palette resolution (`themeHex` override, `monochrome` 2-tone, device palette) with `toPngBuffer()`.
 
 ## [0.4.0] - 2026-12-07
 - Whole-program stack-effect inference (`src/stacklint.js`): decodes the assembled ROM, walks every routine, and infers each routine's net stack effect by fixpoint over direct call sites — including calls through zero-page jump tables (the fill `LIT2 <fn>; LIT <cell>; STZ2` pattern is pre-scanned so `.k-jt-recv LDZ2 JSR2` indirect calls resolve statically). Flags `UNDERFLOW` (the stack consumed below the declared argument count), `SIGNATURE_MISMATCH` (the declared `( a* b* -- c )` comment vs the inferred net, skipped when the comment uses ambiguous bare tokens), `EXIT_DIVERGENCE` (returns leave different stack depths), and `PATH_DIVERGENCE` (conditional branches merge with different depths — one path leaks). The linter's comment-state tracking was also fixed: the `inComment` recompute was gated on `tokens.length > 0`, so any line whose tokens were fully inside a multi-line comment left the comment state stale for the rest of the file — the source linter and the new routine collection were both affected.

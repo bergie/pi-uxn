@@ -169,6 +169,22 @@ test("screen: PNG export is a valid 4-color indexed PNG", () => {
   assert.equal(png.toString("ascii", 12, 16), "IHDR");
 });
 
+test("screen: PPM export is a valid binary netpbm P6 raster", () => {
+  const m = createMachine({ width: 8, height: 8 });
+  m.screen.bg.fill(2);
+  const ppm = m.screen.toPpmBuffer("monochrome");
+  assert.equal(ppm.subarray(0, 11).toString("ascii"), "P6\n8 8\n255\n");
+  assert.equal(ppm.length, 11 + 8 * 8 * 3);
+  // Color 2 maps to black in monochrome mode
+  assert.deepEqual([...ppm.subarray(11, 14)], [0, 0, 0]);
+  // themeHex overrides the palette: with bg color 2, "123456789abc" renders #7799bb
+  const themed = m.screen.toPpmBuffer("theme", "123456789abc");
+  assert.deepEqual([...themed.subarray(11, 14)], [0x77, 0x99, 0xbb]);
+  // Device palette is the default: color 2 is 0x7f gray
+  const def = m.screen.toPpmBuffer("theme");
+  assert.deepEqual([...def.subarray(11, 14)], [0x7f, 0x7f, 0x7f]);
+});
+
 test("screen: lockSize refuses ROM resize writes", () => {
   const m = createMachine({ width: 320, height: 240, lockSize: true });
   m.uxn.dev[0x22] = 0x01;

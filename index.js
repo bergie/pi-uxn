@@ -157,7 +157,12 @@ export default function (pi) {
         content: [
           { type: "text", text: [...headerParts, ...upstreamLines].join("\n") },
         ],
-        details: { violations, errorCount: errors, upstream, stack: stack ? { count: stack.violations.length } : null },
+        details: {
+          violations,
+          errorCount: errors,
+          upstream,
+          stack: stack ? { count: stack.violations.length } : null,
+        },
       };
     },
   });
@@ -219,7 +224,7 @@ export default function (pi) {
     name: "uxn_ui_sim",
     label: "Uxn UI Sim",
     description:
-      "Assemble and run a screen ROM headlessly: replays key/mouse/frame events, returns the 320x240 screen as a framed 40x30 character grid (8x8 cell hashing against the ROM font), plus idle-redraw metrics. Optional PNG screenshot. No vision model needed.",
+      "Assemble and run a screen ROM headlessly: replays key/mouse/frame events, returns the 320x240 screen as a framed 40x30 character grid (8x8 cell hashing against the ROM font), plus idle-redraw metrics. Optional PNG or full-resolution netpbm (PPM) screenshot. No vision model needed.",
     parameters: Type.Object({
       entryFile: Type.String({ description: "Path to the .tal file" }),
       width: Type.Optional(
@@ -270,17 +275,23 @@ export default function (pi) {
       ),
       themeHex: Type.Optional(
         Type.String({
-          description: "12-char hex theme (6 bytes) for the PNG export",
+          description: "12-char hex theme (6 bytes) for the screenshot export",
         }),
       ),
       monochrome: Type.Optional(
         Type.Boolean({
           description:
-            "Evaluate 2-tone legibility in the PNG export (colors 0,2 black; 1,3 white)",
+            "Evaluate 2-tone legibility in the screenshot export (colors 0,2 black; 1,3 white)",
         }),
       ),
       pngOutPath: Type.Optional(
         Type.String({ description: "Write a PNG screenshot here" }),
+      ),
+      ppmOutPath: Type.Optional(
+        Type.String({
+          description:
+            "Write a full-resolution binary netpbm (PPM P6) screenshot here — trivially decodable raw RGB after an ASCII header",
+        }),
       ),
       workDir: Type.Optional(
         Type.String({ description: "Sandbox root for the File device" }),
@@ -299,6 +310,7 @@ export default function (pi) {
         themeHex: params.themeHex,
         monochrome: params.monochrome,
         pngOutPath: params.pngOutPath,
+        ppmOutPath: params.ppmOutPath,
         workDir: params.workDir,
       });
       if (!result.ok && !result.grid) {
@@ -324,6 +336,8 @@ export default function (pi) {
       if (result.failure) lines.push(result.failure);
       if (result.pngBytes)
         lines.push(`png: ${params.pngOutPath} (${result.pngBytes} bytes)`);
+      if (result.ppmBytes)
+        lines.push(`ppm: ${params.ppmOutPath} (${result.ppmBytes} bytes)`);
       return {
         content: [{ type: "text", text: lines.join("\n") }],
         details: { ...result, grid: undefined },

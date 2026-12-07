@@ -199,6 +199,23 @@ test("uiSim boots a screen fixture and reports the grid", async () => {
   assert.equal(result.idleDrawOps, 0);
 });
 
+test("uiSim writes a full-resolution netpbm screenshot", async () => {
+  const { mkdtempSync, readFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "pi-uxn-ppm-"));
+  try {
+    const ppmPath = join(dir, "screen.ppm");
+    const result = await uiSim(fixtures("screen.tal"), { ppmOutPath: ppmPath });
+    assert.equal(result.ok, true);
+    assert.equal(result.ppmBytes, "P6\n320 240\n255\n".length + 320 * 240 * 3);
+    const ppm = readFileSync(ppmPath);
+    assert.equal(ppm.subarray(0, 15).toString("ascii"), "P6\n320 240\n255\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("uiSim flags a redraw-happy ROM", async () => {
   const busy = fixtures("busy.tal");
   const { writeFileSync } = await import("node:fs");

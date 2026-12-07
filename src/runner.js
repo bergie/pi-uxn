@@ -248,12 +248,13 @@ function nonZeroZeroPage(uxn) {
  * @property {{name?: string, fields: number, actualWidth: number, actualHeight: number}} [meta]
  * @property {string[]} [metaWarnings] - metadata validation errors and warnings
  * @property {number} [pngBytes]
+ * @property {number} [ppmBytes]
  */
 
 /**
  * Run a screen ROM through scripted events and return a cell grid.
  * @param {string} entryPath
- * @param {{width?: number, height?: number, lockSize?: boolean, events?: UiSimEvent[], fontSymbol?: string, pngOutPath?: string, workDir?: string, maxCycles?: number, uxnasmPath?: string, themeHex?: string, monochrome?: boolean, mode?: 'app' | 'lib'}} options
+ * @param {{width?: number, height?: number, lockSize?: boolean, events?: UiSimEvent[], fontSymbol?: string, pngOutPath?: string, ppmOutPath?: string, workDir?: string, maxCycles?: number, uxnasmPath?: string, themeHex?: string, monochrome?: boolean, mode?: 'app' | 'lib'}} options
  * @returns {Promise<UiSimResult>}
  */
 export async function uiSim(entryPath, options = {}) {
@@ -380,6 +381,15 @@ export async function uiSim(entryPath, options = {}) {
     );
     fs.writeFileSync(options.pngOutPath, png);
     out.pngBytes = png.length;
+  }
+  if (options.ppmOutPath) {
+    const fs = await import("node:fs");
+    const ppm = machine.screen.toPpmBuffer(
+      options.monochrome ? "monochrome" : "theme",
+      options.themeHex,
+    );
+    fs.writeFileSync(options.ppmOutPath, ppm);
+    out.ppmBytes = ppm.length;
   }
   return out;
 }
