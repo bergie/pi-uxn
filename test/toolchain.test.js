@@ -8,7 +8,9 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createMachine } from "../src/devices.js";
 import { runCliRom, createToolMachine } from "../src/clitool.js";
@@ -18,12 +20,14 @@ import {
   parseUxnlinOutput,
   parseUxnbalOutput,
 } from "../src/toolchain.js";
-import { assemble } from "../src/assembler.js";
+import { assemble, findUxnasm } from "../src/assembler.js";
 import { findToolchainRom, hasMetadataHeader } from "../src/roms.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixtures = path.join(here, "fixtures", "toolchain");
 const fixture = (/** @type {string} */ name) => path.join(fixtures, name);
+const tmp = (/** @type {string} */ name) =>
+  path.join(fs.mkdtempSync(path.join(os.tmpdir(), "pi-uxn-toolchain-")), name);
 
 test("toolchain ROMs are vendored with valid metadata headers", () => {
   for (const name of ["drifblim", "uxnbal", "uxnlin"]) {
@@ -178,10 +182,16 @@ test("assemble engine 'drifblim': reports structured errors", async () => {
 });
 
 test("assemble engine 'drifblim': matches the JS engine output", async () => {
+  const outDrifblim = tmp("drifblim-parity.rom");
+  const outJs = tmp("js-parity.rom");
   const viaDrifblim = await assemble(fixture("clean.tal"), {
     engine: "drifblim",
+    outPath: outDrifblim,
   });
-  const viaJs = await assemble(fixture("clean.tal"), { engine: "js" });
+  const viaJs = await assemble(fixture("clean.tal"), {
+    engine: "js",
+    outPath: outJs,
+  });
   assert.equal(viaDrifblim.ok, true);
   assert.equal(viaJs.ok, true);
   assert.deepEqual(
@@ -189,4 +199,159 @@ test("assemble engine 'drifblim': matches the JS engine output", async () => {
     fs.readFileSync(/** @type {string} */ (viaJs.romPath)),
     "drifblim and JS engines should produce identical ROMs",
   );
+  assert.equal(viaDrifblim.romBytes, viaJs.romBytes);
+  // Same label set at the same addresses, except for 0x0100: drifblim
+  // hardcodes a "Top" entry label in its sym (core.tal &reset "Top)
+  // where uxnasm/the js engine record the source label (@main).
+  const stripEntry = (/** @type {Map<number, string>} */ m) =>
+    [...m].filter(([addr]) => addr !== 0x0100).sort((a, b) => a[0] - b[0]);
+  assert.deepEqual(
+    stripEntry(viaDrifblim.symbols ?? new Map()),
+    stripEntry(viaJs.symbols ?? new Map()),
+  );
+});
+
+// --- 100% stock uxn toolchain parity --------------------------------
+//
+// The built-in stack must behave indistinguishably from the reference
+// C toolchain: assemble() engines produce the same bytes as stock
+// uxnasm, and console ROMs produce the same stdout/stderr/exit code
+// under the built-in VM as under stock uxncli.
+
+/**
+ * Locate the stock uxncli binary: explicit env var, then PATH.
+ * @returns {string | null}
+ */
+function findUxncli() {
+  const explicit = process.env.PI_UXN_UXNCLI;
+  if (explicit && fs.existsSync(explicit)) return explicit;
+  const probe = spawnSync("uxncli", [], { encoding: "utf8" });
+  if (probe.error && /** @type {any} */ (probe.error).code === "ENOENT") {
+    return null;
+  }
+  return "uxncli";
+}
+
+const stockUxnasm = findUxnasm();
+const stockUxncli = findUxncli();
+
+/** Every fixture that participates in assembler parity. */
+function* fixtureCorpus() {
+  const roots = [path.join(here, "fixtures"), fixtures];
+  for (const root of roots) {
+    for (const name of fs.readdirSync(root)) {
+      if (name.endsWith(".tal")) yield path.join(root, name);
+    }
+  }
+}
+
+test("stock uxnasm parity: fixture corpus assembles byte-identically", {
+  skip: !stockUxnasm && "uxnasm not installed",
+}, async () => {
+  for (const tal of fixtureCorpus()) {
+    const outJs = tmp(`js-${path.basename(tal)}.rom`);
+    const outRef = tmp(`ref-${path.basename(tal)}.rom`);
+    const viaJs = await assemble(tal, { engine: "js", outPath: outJs });
+    const viaRef = await assemble(tal, { engine: "uxnasm", outPath: outRef });
+    assert.equal(
+      viaJs.ok,
+      viaRef.ok,
+      `${tal}: engines disagree on whether the source assembles`,
+    );
+    if (!viaJs.ok) continue;
+    assert.deepEqual(
+      fs.readFileSync(outJs),
+      fs.readFileSync(outRef),
+      `${tal}: ROM bytes differ from stock uxnasm`,
+    );
+    assert.deepEqual(
+      fs.readFileSync(`${outJs}.sym`),
+      fs.readFileSync(`${outRef}.sym`),
+      `${tal}: .sym bytes differ from stock uxnasm`,
+    );
+  }
+});
+
+/**
+ * Run a console tool rom under stock uxncli in an isolated work dir.
+ * @param {string} romPath
+ * @param {string[]} args
+ * @param {string} workDir
+ */
+function runStockUxncli(romPath, args, workDir) {
+  const res = spawnSync(stockUxncli ?? "uxncli", [romPath, ...args], {
+    cwd: workDir,
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  return {
+    ok: res.status === 0,
+    exitCode: res.status ?? -1,
+    stdout: res.stdout ?? "",
+    stderr: res.stderr ?? "",
+  };
+}
+
+test("stock uxncli parity: toolchain ROMs behave identically", {
+  skip: !stockUxncli && "uxncli not installed",
+}, () => {
+  // [tool rom, entry source, expected-halt exit code]
+  const runs = [
+    ["drifblim", "clean.tal"],
+    ["uxnlin", "lintme.tal"],
+    ["uxnbal", "unbal.tal"],
+    ["uxnbal", "clean.tal"],
+  ];
+  for (const [tool, source] of runs) {
+    const romPath = findToolchainRom(tool);
+    assert.ok(romPath, `${tool}.rom should be vendored`);
+    const workDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "pi-uxn-cli-parity-"),
+    );
+    fs.copyFileSync(fixture(source), path.join(workDir, source));
+    const ours = path.join(workDir, "ours.rom");
+    const machine = createToolMachine(workDir);
+    const viaVm = runCliRom(
+      machine,
+      new Uint8Array(fs.readFileSync(/** @type {string} */ (romPath))),
+      [source, path.basename(ours)],
+    );
+    const viaCli = runStockUxncli(
+      /** @type {string} */ (romPath),
+      [source, path.basename(ours)],
+      workDir,
+    );
+    assert.equal(
+      viaVm.exitCode,
+      viaCli.exitCode,
+      `${tool} ${source}: exit code differs (ours ${viaVm.exitCode}, uxncli ${viaCli.exitCode})`,
+    );
+    assert.equal(
+      viaVm.stdout,
+      viaCli.stdout,
+      `${tool} ${source}: stdout differs`,
+    );
+    assert.equal(
+      viaVm.stderr,
+      viaCli.stderr,
+      `${tool} ${source}: stderr differs`,
+    );
+  }
+});
+
+test("stock uxncli parity: tap.tal vanilla-mode output matches", {
+  skip: !stockUxncli && "uxncli not installed",
+}, async () => {
+  for (const name of ["tap-plain.tal", "tap-fail.tal"]) {
+    const entry = path.join(here, "fixtures", name);
+    const out = tmp(`tap-${name}.rom`);
+    const viaJs = await assemble(entry, { engine: "js", outPath: out });
+    assert.equal(viaJs.ok, true, `${name} should assemble`);
+    const workDir = path.dirname(out);
+    const viaCli = runStockUxncli(out, [], workDir);
+    const machine = createToolMachine(workDir);
+    const viaVm = runCliRom(machine, new Uint8Array(fs.readFileSync(out)), []);
+    assert.equal(viaCli.stdout, viaVm.stdout, `${name}: TAP output differs`);
+    assert.equal(viaCli.exitCode, viaVm.exitCode, `${name}: exit code differs`);
+  }
 });
