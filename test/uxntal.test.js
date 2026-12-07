@@ -214,7 +214,9 @@ test("oversized token fails loudly, not silently", () => {
   // leaving later labels unregistered ("Label unknown" instead).
   const src =
     "|0100 @main ;t-a BRK\n" +
-    '@t-a "' + "x".repeat(47) + " 00\n" +
+    '@t-a "' +
+    "x".repeat(47) +
+    " 00\n" +
     '@t-b "short 00\n';
   const tal = tmp("tok.tal");
   fs.writeFileSync(tal, src);

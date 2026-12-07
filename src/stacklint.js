@@ -24,39 +24,132 @@ import * as fsSync from "node:fs/promises";
 import * as fsNode from "node:fs";
 
 const OPCODE_NAMES = [
-  "BRK","INC","POP","NIP","SWP","ROT","DUP","OVR","EQU","NEQ","GTH","LTH",
-  "JMP","JCN","JSR","STH","LDZ","STZ","LDR","STR","LDA","STA","DEI","DEO",
-  "ADD","SUB","MUL","DIV","AND","ORA","EOR","SFT","LIT",
+  "BRK",
+  "INC",
+  "POP",
+  "NIP",
+  "SWP",
+  "ROT",
+  "DUP",
+  "OVR",
+  "EQU",
+  "NEQ",
+  "GTH",
+  "LTH",
+  "JMP",
+  "JCN",
+  "JSR",
+  "STH",
+  "LDZ",
+  "STZ",
+  "LDR",
+  "STR",
+  "LDA",
+  "STA",
+  "DEI",
+  "DEO",
+  "ADD",
+  "SUB",
+  "MUL",
+  "DIV",
+  "AND",
+  "ORA",
+  "EOR",
+  "SFT",
+  "LIT",
 ];
 
 /** net working-stack effect in bytes (consumed minus produced) */
 const NET = new Map([
-  ["BRK", 0], ["INC", 0], ["INC2", 0],
-  ["POP", -1], ["NIP", -1], ["SWP", 0], ["ROT", 0], ["DUP", 1], ["OVR", 1],
-  ["EQU", -1], ["NEQ", -1], ["GTH", -1], ["LTH", -1],
-  ["JMP", 0], ["JCN", -1], ["STH", 0],
-  ["LDZ", 0], ["STZ", -2], ["LDR", 0], ["STR", -3],
-  ["LDA", -1], ["STA", -3], ["DEI", 0], ["DEO", -2],
-  ["ADD", -1], ["SUB", -1], ["MUL", -1], ["DIV", -1],
-  ["AND", -1], ["ORA", -1], ["EOR", -1], ["SFT", -2],
-  ["STHr", 1], ["STH2", -2], ["STH2r", 2],
-  ["POP2", -2], ["NIP2", -2], ["SWP2", 0], ["ROT2", 0], ["DUP2", 2], ["OVR2", 2],
-  ["LDZ2", 1], ["LDA2", 1], ["DEI2", 1],
-  ["STZ2", -3], ["STA2", -4], ["STR2", -4], ["DEO2", -3],
-  ["ADD2", -2], ["SUB2", -2], ["MUL2", -2], ["DIV2", -2],
-  ["AND2", -2], ["ORA2", -2], ["EOR2", -2], ["SFT2", -2],
-  ["EQU2", -3], ["NEQ2", -3], ["GTH2", -3], ["LTH2", -3],
-  ["LIT", 1], ["LIT2", 2], ["LITr", 0], ["LIT2r", 0],
-  ["JCI", -1], ["JMI", 0], ["JSI", -2],
+  ["BRK", 0],
+  ["INC", 0],
+  ["INC2", 0],
+  ["POP", -1],
+  ["NIP", -1],
+  ["SWP", 0],
+  ["ROT", 0],
+  ["DUP", 1],
+  ["OVR", 1],
+  ["EQU", -1],
+  ["NEQ", -1],
+  ["GTH", -1],
+  ["LTH", -1],
+  ["JMP", 0],
+  ["JCN", -1],
+  ["STH", 0],
+  ["LDZ", 0],
+  ["STZ", -2],
+  ["LDR", 0],
+  ["STR", -3],
+  ["LDA", -1],
+  ["STA", -3],
+  ["DEI", 0],
+  ["DEO", -2],
+  ["ADD", -1],
+  ["SUB", -1],
+  ["MUL", -1],
+  ["DIV", -1],
+  ["AND", -1],
+  ["ORA", -1],
+  ["EOR", -1],
+  ["SFT", -2],
+  ["STHr", 1],
+  ["STH2", -2],
+  ["STH2r", 2],
+  ["POP2", -2],
+  ["NIP2", -2],
+  ["SWP2", 0],
+  ["ROT2", 0],
+  ["DUP2", 2],
+  ["OVR2", 2],
+  ["LDZ2", 1],
+  ["LDA2", 1],
+  ["DEI2", 1],
+  ["STZ2", -3],
+  ["STA2", -4],
+  ["STR2", -4],
+  ["DEO2", -3],
+  ["ADD2", -2],
+  ["SUB2", -2],
+  ["MUL2", -2],
+  ["DIV2", -2],
+  ["AND2", -2],
+  ["ORA2", -2],
+  ["EOR2", -2],
+  ["SFT2", -2],
+  ["EQU2", -3],
+  ["NEQ2", -3],
+  ["GTH2", -3],
+  ["LTH2", -3],
+  ["LIT", 1],
+  ["LIT2", 2],
+  ["LITr", 0],
+  ["LIT2r", 0],
+  ["JCI", -1],
+  ["JMI", 0],
+  ["JSI", -2],
 ]);
 // keep-mode variants: the operands stay on the stack, so the net is
 // just what the op pushes (loads push 1/2 bytes; compares push one
 // byte flag)
-NET.set("LDAk", 1); NET.set("LDA2k", 2); NET.set("LDZk", 1); NET.set("LDZ2k", 2);
-NET.set("DEIk", 1); NET.set("DEI2k", 2);
-NET.set("LDAkr", 1); NET.set("LDA2kr", 2); NET.set("LDZkr", 1); NET.set("LDZ2kr", 2);
-NET.set("EQUk", 1); NET.set("NEQk", 1); NET.set("GTHk", 1); NET.set("LTHk", 1);
-NET.set("EQU2k", 1); NET.set("NEQ2k", 1); NET.set("GTH2k", 1); NET.set("LTH2k", 1);
+NET.set("LDAk", 1);
+NET.set("LDA2k", 2);
+NET.set("LDZk", 1);
+NET.set("LDZ2k", 2);
+NET.set("DEIk", 1);
+NET.set("DEI2k", 2);
+NET.set("LDAkr", 1);
+NET.set("LDA2kr", 2);
+NET.set("LDZkr", 1);
+NET.set("LDZ2kr", 2);
+NET.set("EQUk", 1);
+NET.set("NEQk", 1);
+NET.set("GTHk", 1);
+NET.set("LTHk", 1);
+NET.set("EQU2k", 1);
+NET.set("NEQ2k", 1);
+NET.set("GTH2k", 1);
+NET.set("LTH2k", 1);
 // return-mode variants: the same effect, on the return stack
 for (const [n, v] of [...NET]) {
   if (n.endsWith("r")) continue;
@@ -136,30 +229,44 @@ export function stackLint(rom, symbols, routines) {
     const inf = inferred.get(r.name);
     if (inf.opaque) {
       violations.push({
-        file: r.file, line: r.line, rule: "INDIRECT_CALL", severity: "info",
+        file: r.file,
+        line: r.line,
+        rule: "INDIRECT_CALL",
+        severity: "info",
         message: `@${r.name}: the balance is unknowable (an indirect call or external jump)`,
       });
       continue;
     }
     if (inf.underflow) {
       violations.push({
-        file: r.file, line: r.line, rule: "UNDERFLOW", severity: "error",
+        file: r.file,
+        line: r.line,
+        rule: "UNDERFLOW",
+        severity: "error",
         message: `@${r.name}: the working stack is consumed below zero (net ${inf.net})`,
       });
     }
     if (inf.exits && inf.exits.length > 1) {
       violations.push({
-        file: r.file, line: r.line, rule: "EXIT_DIVERGENCE", severity: "warn",
+        file: r.file,
+        line: r.line,
+        rule: "EXIT_DIVERGENCE",
+        severity: "warn",
         message: `@${r.name}: returns leave ${inf.exits.length} different stack depths (${inf.exits.join(", ")}) — one exit path leaks or pops too much`,
       });
     }
     if (r.declared) {
-      const sig = parseSignature(r.declared.includes("(") ? r.declared : "( " + r.declared + " )");
+      const sig = parseSignature(
+        r.declared.includes("(") ? r.declared : "( " + r.declared + " )",
+      );
       if (sig) {
         const declaredNet = sig.out - sig.in;
         if (declaredNet !== inf.net) {
           violations.push({
-            file: r.file, line: r.line, rule: "SIGNATURE_MISMATCH", severity: "error",
+            file: r.file,
+            line: r.line,
+            rule: "SIGNATURE_MISMATCH",
+            severity: "error",
             message: `@${r.name}: declared (${r.declared}) implies net ${declaredNet}, inferred ${inf.net}`,
           });
         }
@@ -181,7 +288,11 @@ export function stackLint(rom, symbols, routines) {
     /** @type {Set<number>} */
     const exits = new Set();
     const queue = [[r.addr, 0]];
-    let underflow = false, opaque = false, endDepth = 0, sawEnd = false, joinWarned = false;
+    let underflow = false,
+      opaque = false,
+      endDepth = 0,
+      sawEnd = false,
+      joinWarned = false;
     while (queue.length > 0) {
       let [pc, depth] = queue.shift();
       while (pc < r.end) {
@@ -194,7 +305,10 @@ export function stackLint(rom, symbols, routines) {
             if (!joinWarned) {
               joinWarned = true;
               violations.push({
-                file: r.file, line: r.line, rule: "PATH_DIVERGENCE", severity: "warn",
+                file: r.file,
+                line: r.line,
+                rule: "PATH_DIVERGENCE",
+                severity: "warn",
                 message: `@${r.name}+${pc - r.addr}: paths merge with different stack depths (${Math.min(prior, depth)} vs ${Math.max(prior, depth)}) — one path leaks or pops too much`,
               });
             }
@@ -206,9 +320,13 @@ export function stackLint(rom, symbols, routines) {
         seen.set(pc, depth);
         const idx = pc - 0x0100;
         const op = rom[idx];
-        if (op === 0x00) { // BRK
+        if (op === 0x00) {
+          // BRK
           exits.add(depth);
-          sawEnd = true; endDepth = depth; depth = -1; break;
+          sawEnd = true;
+          endDepth = depth;
+          depth = -1;
+          break;
         }
         let size = 1;
         if (op === 0x20 || op === 0x40 || op === 0x60) {
@@ -216,7 +334,11 @@ export function stackLint(rom, symbols, routines) {
           const rel = (rom[idx + 1] << 8) | rom[idx + 2];
           const tgt = pc + 3 + (rel & 0x8000 ? rel - 0x10000 : rel);
           if (op === 0x20) depth -= 1;
-          if (op === 0x60) { opaque = true; depth = -1; break; }
+          if (op === 0x60) {
+            opaque = true;
+            depth = -1;
+            break;
+          }
           if (depth < floor) underflow = true;
           if (tgt >= r.addr && tgt < r.end) {
             queue.push([tgt, depth]);
@@ -225,7 +347,10 @@ export function stackLint(rom, symbols, routines) {
           }
           // a jump outside the routine: an external tail-call (the
           // scheduler) — the effect up to here is what we know
-          sawEnd = true; endDepth = depth; depth = -1; break;
+          sawEnd = true;
+          endDepth = depth;
+          depth = -1;
+          break;
         }
         if (op === 0x80 || op === 0xa0 || op === 0xc0 || op === 0xe0) {
           depth += op & 0x20 ? 2 : 1;
@@ -235,12 +360,24 @@ export function stackLint(rom, symbols, routines) {
         const short = (op & 0x20) !== 0;
         const ret = (op & 0x40) !== 0;
         const keep = (op & 0x80) !== 0;
-        const mnem = OPCODE_NAMES[op & 0x1f] + (short ? "2" : "") + (ret ? "r" : "") + (keep ? "k" : "");
-        if (ret && (op & 0x1f) === 0x0c) { // JMP2r / JMP2r variants
+        const mnem =
+          OPCODE_NAMES[op & 0x1f] +
+          (short ? "2" : "") +
+          (ret ? "r" : "") +
+          (keep ? "k" : "");
+        if (ret && (op & 0x1f) === 0x0c) {
+          // JMP2r / JMP2r variants
           exits.add(depth);
-          sawEnd = true; endDepth = depth; depth = -1; break;
+          sawEnd = true;
+          endDepth = depth;
+          depth = -1;
+          break;
         }
-        if (keep) { opaque = true; depth = -1; break; } // keep-mode: rare
+        if (keep) {
+          opaque = true;
+          depth = -1;
+          break;
+        } // keep-mode: rare
         // JSR2 with a stack target: the direct-call resolution
         if (mnem === "JSR2") {
           const tgt = indirectTarget(pc);
@@ -250,7 +387,9 @@ export function stackLint(rom, symbols, routines) {
             const inf = inferred.get(callee.name);
             depth += inf && inf.net !== null ? inf.net : 0;
           } else {
-            opaque = true; depth = -1; break;
+            opaque = true;
+            depth = -1;
+            break;
           }
           if (depth < floor) underflow = true;
           pc += 1;
@@ -267,12 +406,21 @@ export function stackLint(rom, symbols, routines) {
             // a resolvable tail-jump to another routine: the known
             // convention is the scheduler/loop tail — treat as end
             exits.add(depth);
-            sawEnd = true; endDepth = depth; depth = -1; break;
+            sawEnd = true;
+            endDepth = depth;
+            depth = -1;
+            break;
           }
-          opaque = true; depth = -1; break;
+          opaque = true;
+          depth = -1;
+          break;
         }
         const net = NET.get(mnem);
-        if (net === undefined) { opaque = true; depth = -1; break; }
+        if (net === undefined) {
+          opaque = true;
+          depth = -1;
+          break;
+        }
         if (mnem === "JCI") {
           const rel = (rom[idx + 1] << 8) | rom[idx + 2];
           const tgt = pc + 3 + (rel & 0x8000 ? rel - 0x10000 : rel);
@@ -284,7 +432,10 @@ export function stackLint(rom, symbols, routines) {
             const prevOp = prevMnemonic(pc);
             if (prevOp && /2$/.test(prevOp) && (NET.get(prevOp) ?? 0) > 0) {
               violations.push({
-                file: r.file, line: r.line, rule: "FLAG_HIGH_BYTE", severity: "warn",
+                file: r.file,
+                line: r.line,
+                rule: "FLAG_HIGH_BYTE",
+                severity: "warn",
                 message: `@${r.name}+${pc - r.addr}: a two-byte push (${prevOp}) feeds a JCI; the high byte leaks`,
               });
             }
@@ -296,15 +447,27 @@ export function stackLint(rom, symbols, routines) {
             pc += size;
             continue;
           }
-          sawEnd = true; endDepth = depth; depth = -1; break;
+          sawEnd = true;
+          endDepth = depth;
+          depth = -1;
+          break;
         }
         depth += net;
-        if (depth < floor) { underflow = true; depth = floor; }
+        if (depth < floor) {
+          underflow = true;
+          depth = floor;
+        }
         pc += 1;
       }
     }
     if (!sawEnd) opaque = true;
-    return { net: opaque ? null : endDepth, opaque, underflow, fellThrough: !sawEnd && !opaque, exits: opaque ? [] : [...exits] };
+    return {
+      net: opaque ? null : endDepth,
+      opaque,
+      underflow,
+      fellThrough: !sawEnd && !opaque,
+      exits: opaque ? [] : [...exits],
+    };
   }
 
   /**
@@ -328,8 +491,15 @@ export function stackLint(rom, symbols, routines) {
     if (idx < 1) return null;
     const op = rom[idx - 1];
     if (op === 0x80 || op === 0xa0) return op === 0x80 ? "LIT" : "LIT2";
-    const short = (op & 0x20) !== 0, ret = (op & 0x40) !== 0, keep = (op & 0x80) !== 0;
-    return OPCODE_NAMES[op & 0x1f] + (short ? "2" : "") + (ret ? "r" : "") + (keep ? "k" : "");
+    const short = (op & 0x20) !== 0,
+      ret = (op & 0x40) !== 0,
+      keep = (op & 0x80) !== 0;
+    return (
+      OPCODE_NAMES[op & 0x1f] +
+      (short ? "2" : "") +
+      (ret ? "r" : "") +
+      (keep ? "k" : "")
+    );
   }
 }
 
@@ -378,16 +548,24 @@ export async function stackLintSource(entryPath) {
   if (!res.ok) return null;
   const rom = new Uint8Array(fsNode.readFileSync(res.romPath));
   /** @type {Map<number, string>} */
-  const sym = res.symbols instanceof Map
-    ? res.symbols
-    : new Map(Object.entries(res.symbols ?? {}).map(([k, v]) => [Number(k), v]));
+  const sym =
+    res.symbols instanceof Map
+      ? res.symbols
+      : new Map(
+          Object.entries(res.symbols ?? {}).map(([k, v]) => [Number(k), v]),
+        );
   // patch the code-routine addresses from the symbols; the end of each
   // routine = the next label of any kind (code or data)
-  const all = [...sym.entries()].filter(([a]) => a >= 0x0100).sort((a, b) => a[0] - b[0]);
+  const all = [...sym.entries()]
+    .filter(([a]) => a >= 0x0100)
+    .sort((a, b) => a[0] - b[0]);
   for (const r of routines) {
     let addr = null;
     for (const [a, l] of all) {
-      if (l === r.name) { addr = a; break; }
+      if (l === r.name) {
+        addr = a;
+        break;
+      }
     }
     if (addr === null) continue;
     r.addr = addr;
@@ -397,7 +575,10 @@ export async function stackLintSource(entryPath) {
     let end = 0x0100 + rom.length;
     for (let k = i + 1; k < all.length; k++) {
       const l = all[k][1];
-      if (!l.startsWith(r.name + '/')) { end = all[k][0]; break; }
+      if (!l.startsWith(r.name + "/")) {
+        end = all[k][0];
+        break;
+      }
     }
     r.end = end;
   }
@@ -412,7 +593,9 @@ export async function stackLintSource(entryPath) {
  * @returns {Promise<CodeRoutine[]>}
  */
 export async function collectRoutines(entryPath) {
-  const { tokenizeLine, isOpcode, checkOpenComment } = await import("./linter.js");
+  const { tokenizeLine, isOpcode, checkOpenComment } = await import(
+    "./linter.js"
+  );
   /** @type {CodeRoutine[]} */
   const routines = [];
   /** @type {Set<string>} */
@@ -454,7 +637,8 @@ export async function collectRoutines(entryPath) {
           for (let i = li; i < Math.min(lines.length, li + 4); i++) {
             const l2 = lines[i];
             const tk2 = i === li ? tokens : tokenizeLine(l2, false).tokens;
-            const cm2 = i === li ? commentText : tokenizeLine(l2, false).commentText;
+            const cm2 =
+              i === li ? commentText : tokenizeLine(l2, false).commentText;
             if (cm2) declared = (declared ?? "") + " " + cm2;
             for (const tk of tk2) {
               if (i === li && tk === token) continue;
@@ -481,5 +665,3 @@ export async function collectRoutines(entryPath) {
   await visit(entryPath);
   return routines;
 }
-
-

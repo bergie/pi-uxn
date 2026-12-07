@@ -46,7 +46,9 @@ test("stackLintSource: a missing POP is flagged", async () => {
   assert.ok(r);
   const real = r.violations.filter((v) => v.rule !== "INDIRECT_CALL");
   assert.ok(
-    real.some((v) => v.rule === "SIGNATURE_MISMATCH" || v.rule === "EXIT_DIVERGENCE"),
+    real.some(
+      (v) => v.rule === "SIGNATURE_MISMATCH" || v.rule === "EXIT_DIVERGENCE",
+    ),
     "expected the leaked byte to surface: " + JSON.stringify(real),
   );
 });
@@ -72,7 +74,14 @@ test("stackLintSource: a callee's leak propagates to the caller", async () => {
   const real = r.violations.filter((v) => v.rule !== "INDIRECT_CALL");
   // the helper pushes a duplicate the caller never consumes
   assert.ok(
-    real.some((v) => ["EXIT_DIVERGENCE", "UNDERFLOW", "SIGNATURE_MISMATCH", "PATH_DIVERGENCE"].includes(v.rule)),
+    real.some((v) =>
+      [
+        "EXIT_DIVERGENCE",
+        "UNDERFLOW",
+        "SIGNATURE_MISMATCH",
+        "PATH_DIVERGENCE",
+      ].includes(v.rule),
+    ),
     "expected the helper's leak to surface: " + JSON.stringify(real),
   );
 });

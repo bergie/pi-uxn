@@ -131,9 +131,7 @@ export async function lint(entryPath, options = {}) {
           // (the Drifblim include convention — mirrors uxntal.js)
           const inc = token.slice(1);
           const byFile = path.resolve(path.dirname(resolved), inc);
-          const target = fsSync.existsSync(byFile)
-            ? byFile
-            : path.resolve(inc);
+          const target = fsSync.existsSync(byFile) ? byFile : path.resolve(inc);
           await visit(target);
           continue;
         }
