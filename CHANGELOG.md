@@ -3,6 +3,8 @@
 All notable changes to this project are documented in this file.
 
 ## [Unreleased]
+
+## [0.4.1] - 2026-12-07
 - `uxn_ui_sim` accepts `ppmOutPath` alongside `pngOutPath`: writes the composited screen as a full-resolution binary netpbm PPM (P6, maxval 255) — an ASCII header followed by raw RGB bytes that agents can decode with a trivial script instead of a PNG/zlib parser. New `ScreenDevice.toPpmBuffer()` shares palette resolution (`themeHex` override, `monochrome` 2-tone, device palette) with `toPngBuffer()`.
 
 ## [0.4.0] - 2026-12-07
