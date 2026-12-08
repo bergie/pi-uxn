@@ -1,6 +1,6 @@
 ---
 name: uxn-varvara
-description: Compact Uxn/Varvara reference for writing and testing Uxntal ROMs with the pi-uxn harness (uxn_lint, uxn_test, uxn_ui_sim), plus a bundled full Varvara device reference at references/varvara.md. Load when working on .tal files, Varvara ROMs, or Uxn utilities.
+description: Compact Uxn/Varvara reference for writing and testing Uxntal ROMs with the pi-uxn harness (uxn_lint, uxn_test, uxn_run, uxn_ui_sim, uxn_sprite), plus a bundled full Varvara device reference at references/varvara.md. Load when working on .tal files, Varvara ROMs, or Uxn utilities.
 ---
 
 # Uxn/Varvara Quick Reference
@@ -12,7 +12,9 @@ Write ROMs in Uxntal, verify with the pi-uxn tools — never burn turns on verbo
 1. **`uxn_lint`** the entry `.tal` (mode `app` for full applications, `lib` for modules) before assembling. Beyond the structural checks it also runs the vendored upstream linter ROMs on the built-in VM by default: uxnlin (redundant/unsafe token patterns, e.g. `uxnlin: -- POP POP "POP2", in main, at file.tal:2`) and uxnbal (declared stack signatures vs actual balance, e.g. `uxnbal: -- Imbalance: @main <rst>(+2) in BRK`). Fix those before assembling; pass `upstream: false` to skip them.
 2. **`uxn_test`** model/parser/library code: a `*-test.tal` ROM that `~includes` `tal/tap.tal` and drives the code under test with `tap-plan` / `tap-is` / `tap-mark` / `tap-check` / `tap-done`.
 3. **`uxn_ui_sim`** screens: replays key/mouse/frame events and returns a 40x30 character grid of the 320x240 screen plus an idle-redraw warning. Use it instead of screenshots. For pixel-level checks the grid can't answer, pass `ppmOutPath` to get a full-resolution binary netpbm (P6) screenshot — raw RGB after an ASCII header, decodable in a few script lines without a PNG/zlib parser.
-4. Generate `.chr`/`.icn` glyph assets with small Node scripts when needed.
+4. **`uxn_run`** probes and non-TAP ROMs (kernel/graph ROMs, console tools): runs any `.tal` or `.rom` headlessly with scripted Console input (`stdin` bytes first, then `args` in the uxn2 CLI protocol), then dumps state on request: stacks + zero page (`dumpStacks`), the device-page table (`dumpDevices`), live RAM regions by address or `@symbol` (`dumpMemory` — memory addresses, not ROM file offsets: the image loads at 0x0100), and the File-device read/write trace (`dumpFiles` — shows exactly which sandbox paths a ROM touched). Stock-emulator semantics (no 0xd0 device).
+5. **`uxn_sprite`** all sprite data: converts ASCII pixel grids (`.`/`#` for 1bpp, `.`/`-`/`+`/`#` for 2bpp) to ICN/CHR bytes and back, with a `columns` option for multi-tile sprites. Bit packing mirrors the VM's blender (2bpp = plane-separated halves: bytes 0-7 low plane, 8-15 high plane). Never hand-pack sprite bits.
+6. Generate `.chr`/`.icn` glyph assets with `uxn_sprite` (encode/decode), not Node scripts.
 
 ## Varvara ports (page + offset)
 
@@ -57,6 +59,7 @@ Console ROMs that take file arguments (like the vendored drifblim/uxnbal/uxnlin)
 ## pi-uxn specifics
 
 - `uxn_test` output on failure: exact fault, resolved `@symbol+offset`, WST/RST hex dumps, zero-page non-zero bytes. Fix the named routine, not the symptom.
+- `uxn_lint` has two opt-in report blocks: `map: true` appends a memory map (zero-page cells with sizes and free ranges, regions above the program band, ROM footprint) and always surfaces layout collision findings when the source assembles — `RAM_ROM_COLLISION` (a region declared inside written ROM: the ROM grows through it and kernel writes land on ROM data, the silent-freeze class), `RESERVATION_OVERLAP`, `ZP_DEVICE_PAGE` (zero-page cells at ≥0xd0), and `[DOT_LABEL_FAR]` (`.farlabel` truncates a RAM address to one byte — use `;farlabel`). `signatures: true` appends a compact `@label ( before -- after )` API sheet grouped by file.
 - `tap.tal` (in this package's `tal/`) works in both modes: under the harness via 0xd0, and under vanilla `uxncli` printing real TAP lines. `tap-init` auto-detects which.
 - `uxn_ui_sim`'s grid maps 8x8 cells to characters via the ROM's font table (`fontSymbol` option, auto-discovered from `@font`/`@atkinson` labels); unknown non-blank tiles render as `▪`.
 - Assembly engines (via `assemble()`, default `js`): the built-in pure-JS assembler is byte-identical with the reference `uxnasm` (verified against opctest/screen/smoke/tally) and needs no toolchain. `engine: 'uxnasm'` delegates to the external binary (`PI_UXN_UXNASM` or `PATH`). `engine: 'drifblim'` runs the vendored upstream drifblim ROM on the built-in VM — same result shape, `.sym`-compatible symbols, and it tracks upstream assembler behavior automatically.

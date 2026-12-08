@@ -24,6 +24,8 @@ pi-uxn/
 │   ├── agent-device.js       # Reserved 0xd0 AgentTest device (TAP, stack-depth assertions, mem dump)
 │   ├── uxntal.js             # Zero-dependency two-pass Uxntal assembler (default assemble() engine)
 │   ├── assembler.js          # assemble() engine dispatch: built-in JS, external uxnasm, vendored drifblim ROM
+│   ├── memmap.js             # Memory-map analysis over the assembler layout table (zp cells, regions, collisions)
+│   ├── icn.js                # ASCII pixel grid <-> Uxn sprite bytes (ICN/CHR encode/decode)
 │   ├── roms.js               # Toolchain ROM discovery (vendor/roms, PI_UXN_ROMS_DIR) + metadata validation
 │   ├── clitool.js            # runCliRom: upstream uxn2 console CLI protocol driver
 │   ├── toolchain.js          # uxnlin/uxnbal ROM runners + plain-text output parsers
@@ -152,12 +154,12 @@ The upstream toolchain builds by Devine Lu Linvega (drifblim assembler, uxnbal s
  * src/clitool.js: runCliRom(machine, romBytes, args) boots a console tool ROM following the upstream uxn2 CLI protocol — Console/type (0x17) is set to 1 before the first eval when arguments follow (tool ROMs use it to skip usage/interactive modes), argument characters arrive with type 0x2, `\n` separators with type 0x3 and the final `\n` with type 0x4, and the tool halts itself through System/state.
  * src/toolchain.js: runUxnlin/runUxnbal run the ROMs against an entry file (File device rooted at the entry file's directory) and parse their plain-text output into structured results. uxnlin reports through Console/write: `-- {pattern} "{suggestion}", in {scope}, at {file}:{line}` plus a `Linted {file} with {N} tokens, {M} warnings.` summary when there are warnings. uxnbal reports through Console/error: `-- {issue}` lines (e.g. `Imbalance: @main <rst>(+2) in BRK`) and/or `Balanced {file} with {P}/{T} validated, {D} definitions, {W} warnings.` Both results carry an available flag so callers degrade gracefully when the ROMs are not vendored.
 6. Pi Extension Tools & Lifecycle Hooks (index.js)
-When loaded by Pi, pi-uxn registers four tools and an optional auto-check hook.
+When loaded by Pi, pi-uxn registers six tools and an optional auto-check hook.
 6.1 Registered Tools
 1. uxn_lint
- * Input: { entryFile: string, mode?: 'app' | 'lib', upstream?: boolean }
- * Behavior: Runs static analysis across entryFile and its ~include tree. Unless upstream: false, additionally runs the vendored uxnlin and uxnbal ROMs on the built-in VM (see 5.3).
- * Output: Compact JSON/text report of violations (file:line [RULE] message) or "OK (N files, M routines checked)", followed by one `uxnlin: ...` / `uxnbal: ...` line per upstream finding (or `uxnlin: OK` / `uxnbal: OK (... validated ...)` summaries, or a not-vendored note).
+ * Input: { entryFile: string, mode?: 'app' | 'lib', upstream?: boolean, map?: boolean, signatures?: boolean }
+ * Behavior: Runs static analysis across entryFile and its ~include tree. Unless upstream: false, additionally runs the vendored uxnlin and uxnbal ROMs on the built-in VM (see 5.3). When the source assembles, runs whole-program stack-effect inference over the ROM and memory-layout analysis over the assembler's layout table; layout findings are always reported (RAM_ROM_COLLISION, RESERVATION_OVERLAP, ZP_DEVICE_PAGE, DOT_LABEL_FAR warnings), the full map and the signature sheet are opt-in.
+ * Output: Compact JSON/text report of violations (file:line [RULE] message) or "OK (N files, M routines checked)", followed by one `uxnlin: ...` / `uxnbal: ...` line per upstream finding (or `uxnlin: OK` / `uxnbal: OK (... validated ...)` summaries, or a not-vendored note); with map: true, a memory-map block (zero-page cells with sizes, free ranges below 0xd0, regions above the program band, ROM footprint of 65280); with signatures: true, an `@label ( before -- after )` sheet grouped by file.
 2. uxn_test
  * Input: { entryFile: string, workDir?: string, maxCycles?: number }
  * Behavior:
@@ -199,7 +201,15 @@ When loaded by Pi, pi-uxn registers four tools and an optional auto-check hook.
    * Metadata summary (name, fields, actualSize, idleDrawOps).
    * Framed 40x30 ASCII/Unicode screen grid (only ~1.3 KB / ~350 tokens).
    * Optional PNG/PPM path confirmation.
-4. uxn_inspect_rom
+4. uxn_run
+ * Input: { entryFile: string, args?: string[], stdin?: string, workDir?: string, maxCycles?: number, dumpStacks?: boolean, dumpDevices?: boolean, dumpFiles?: boolean, dumpMemory?: string[] }
+ * Behavior: Assembles entryFile (or loads a `.rom` directly, reading a sibling `.sym` when present) and runs it headlessly with stock-emulator semantics (no AgentTest device). Console input follows the uxn2 CLI convention — Console/type = has_args before boot, stdin bytes as type 1, then arguments as types 2/3/4 delivered unconditionally — and dumps state at halt/fault.
+ * Output: Status line (OK/FAIL + HALT exit=N or FAULT or RUNNING, cycles), fault with resolved symbol, stdout/stderr, and the requested dumps: WST/RST hex + zero page (dumpStacks), non-zero device ports per page (dumpDevices), live RAM regions as `0xADDR (symbol): bytes` — entries are `0xADDR[:len]` or `@name[:len]`, memory addresses not ROM file offsets (dumpMemory), and the File-device operation trace op/ok/bytes/path (dumpFiles).
+5. uxn_sprite
+ * Input: { mode: 'encode' | 'decode', pixels?: string[], data?: string, file?: string, bpp?: 1 | 2, columns?: number }
+ * Behavior: Mirrors the VM's sprite blender bit-for-bit: 1bpp tiles are 8 row bytes (bit 7 leftmost); 2bpp tiles are 16 bytes as plane-separated halves (bytes 0-7 low plane, 8-15 high plane). Encode validates pixel chars (`.`/`#` for 1bpp, `.`/`-`/`+`/`#` for 2bpp) and widths as multiples of 8; grids taller/wider than a tile split into row-major tiles. Decode takes a hex string (separators tolerated) or a raw .icn/.chr file and renders ASCII grids.
+ * Output: Per-tile hex with coordinates, a paste-ready byte block (encode), or ASCII grids plus per-tile hex (decode).
+6. uxn_inspect_rom
  * Input: { romPath: string }
  * Behavior: Parses the static ROM binary without executing it, validating the a0 hb lb 80 06 37 header signature, extracting the @meta text lines, version byte, field tags (0x56 Varvara version, 0x83 24x24 icon, 0xa0 manifest, 0xf0 muxn), and icon dimensions.
 6.2 Automatic File-Save Feedback Hook
@@ -222,7 +232,7 @@ Loaded into Pi context when working with .tal files (kept under 1,800 tokens):
  * Uxntal Footgun Guardrails: ?&label vs ,&label, STH/STHr symmetry before JMP2r, DEO2 vs DEO port widths, zero-page placement before |0100, and ;meta #06 DEO2 first-instruction requirement.
  * Console Tool ROM Protocol: the upstream uxn2 CLI conventions (Console/type = has_args before boot; argument types 0x2/0x3/0x4) so agent-written console tools work under both uxncli and the harness.
  * Small-Screen & E-Ink Conventions: 320x240 (40x30 grid) floor, runtime Screen/width & Screen/height readback, dirty-flag redraw gating, 2-tone legibility (0,2 vs 1,3), and Maildir-style plain-text storage under File.
- * Workflow Protocol: Use uxn_test for model/parser modules via tap.tal, uxn_ui_sim for 320x240 keyboard-first layout verification, and external Node.js scripts for .chr/.icn glyph generation; fix uxnlin/uxnbal findings from uxn_lint before assembling.
+ * Workflow Protocol: Use uxn_test for model/parser modules via tap.tal, uxn_run for probes and non-TAP ROMs (console/graph/kernel), uxn_ui_sim for 320x240 keyboard-first layout verification, and uxn_sprite for all .chr/.icn glyph generation and inspection; fix uxnlin/uxnbal findings from uxn_lint before assembling.
  * Bundled Reference: references/varvara.md holds the full Varvara device reference (80K, condensed from the wiki spec) for when the compact table is not enough.
 8. Implementation Milestones & Verification (node:test)
  * Milestone 1 — CPU & Core Devices (src/cpu.js, src/devices.js, src/file.js):
