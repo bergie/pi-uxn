@@ -1,0 +1,18 @@
+( layout probe: a RAM reservation inside the code band, plus a
+  zero-page cell reaching the device pages, plus a .farlabel )
+|00 @System &vector $2 &expansion $2 &wst $1 &rst $1 &metadata $2 &r $2 &g $2 &b $2 &debug $1 &state $1
+|00d8 @late $4
+
+|0100
+@on-reset ( -> )
+	;meta #06 DEO2
+	#01 .farflag STZ
+BRK
+
+@meta 00
+	"Layou 0a "t 00
+	01
+	56 0050
+
+|0110 @buffer $40
+|0200 @farflag $1
