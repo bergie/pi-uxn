@@ -31,6 +31,8 @@ const execFileP = promisify(execFile);
  * @property {string} [romPath]
  * @property {number} [romBytes]
  * @property {Map<number, string>} [symbols] - address -> label
+ * @property {string[]} [warnings] - silent-truncation class (js engine only)
+ * @property {import('./memmap.js').LayoutEntry[]} [layout] - label/pad layout (js engine only)
  * @property {AssembleError[]} errors
  * @property {string} [stderr]
  * @property {string} [stdout]
@@ -186,6 +188,8 @@ export async function assemble(entryPath, options = {}) {
       romPath,
       romBytes: result.romBytes,
       symbols: result.symbols,
+      warnings: result.warnings,
+      layout: result.layout,
       errors: [],
     };
   }
