@@ -89,6 +89,62 @@ test("screen: pixel mode auto bit 0 advances x (hline pattern)", () => {
   assert.equal((m.uxn.dev[0x2a] << 8) | m.uxn.dev[0x2b], 3); // y unchanged
 });
 
+test("system: wst/rst port view matches stock 79K (frozen at vector entry)", () => {
+  const m = createMachine({});
+  const ram = m.uxn.ram;
+  // Push 3 bytes, read .System/wst (expect the entry depth 0, not 3),
+  // store it at 0x9000; rewind the port view to 2 via DEO, read it back
+  // (expect 2) and store at 0x9001; BRK. The live stack must be untouched
+  // by both the pushes (BRK restores entry) and the rewind DEO.
+  const bytes = [
+    0x80,
+    0x11,
+    0x80,
+    0x22,
+    0x80,
+    0x33, // 3x LIT push, live depth 3
+    0x80,
+    0x04,
+    0x16, // LIT 0x04, DEI -> port view
+    0xa0,
+    0x90,
+    0x00,
+    0x15, // LIT2 0x9000, STA
+    0x80,
+    0x02,
+    0x80,
+    0x04,
+    0x17, // LIT 0x02, LIT 0x04, DEO -> port view = 2
+    0x80,
+    0x04,
+    0x16, // LIT 0x04, DEI -> 2
+    0xa0,
+    0x90,
+    0x01,
+    0x15, // LIT2 0x9001, STA
+    0x00, // BRK
+  ];
+  ram.set(bytes, 0x0200);
+  const res = m.uxn.evalVector(0x0200);
+  assert.equal(res.ok, true, `vector faulted: ${JSON.stringify(res)}`);
+  assert.equal(ram[0x9000], 0, "DEI during the vector reports the entry depth");
+  assert.equal(
+    ram[0x9001],
+    2,
+    "a rewind DEO is visible to a later DEI in the same vector",
+  );
+  assert.equal(
+    m.uxn.wstPtr,
+    0,
+    "the live stack is unaffected by pushes at BRK and by the DEO",
+  );
+  assert.equal(
+    m.uxn.wstPort,
+    0,
+    "BRK re-arms the port view to the restored pointer",
+  );
+});
+
 test("system: expansion cpyl with 16-bit banks", () => {
   const m = createMachine({});
   const ram = m.uxn.ram;

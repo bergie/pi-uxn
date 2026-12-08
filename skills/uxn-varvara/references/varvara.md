@@ -1,12 +1,14 @@
 # Varvara device reference
 
-Offline reference for the Varvara device layer, condensed from the specification at https://wiki.xxiivv.com/site/varvara.html (version 80K, retrieved 2026-11-28). The wiki page is the source of truth — this document exists so the machine details are available without a network round-trip. Device tables reproduce the factual port layouts; all explanatory text is written fresh. Bundled with the @meri-imperiumi/pi-uxn extension under `skills/uxn-varvara/references/`.
+Offline reference for the Varvara device layer, condensed from the specification at https://wiki.xxiivv.com/site/varvara.html (retrieved 2026-11-28 as version 80K; re-verified 2026-12-08 against the wiki and the upstream 79K `uxn2`/`uxncli` sources — current upstream prints Varvara(79K)). The wiki page is the source of truth — this document exists so the machine details are available without a network round-trip. Device tables reproduce the factual port layouts; all explanatory text is written fresh. Bundled with the @meri-imperiumi/pi-uxn extension under `skills/uxn-varvara/references/`.
 
 For how to build against this: `uxn-app.md` (machine's agent context folder) governs everything inside a ROM; `uxn-utility.md` governs the ROM/host boundary. The parts of this reference those documents lean on are the File device (mailboxes), the Screen size ports (layout tiers), the Controller button bits (input policy), and the System metadata port (rom identity).
 
 ## Machine model
 
-A Uxn machine addresses 64 KB directly: the first 256 bytes (`0x0000`–`0x00ff`) serve double duty as the zero page for variables **and** the device page — device registers are memory-mapped over that same region, which is why zero-page variables and device port constants must be laid out so they never collide (see uxn-app §8.2). Program code loads from `0x0100`.
+A Uxn machine addresses 64 KB of RAM directly plus a separate 256-byte device space: device registers are reachable only through `DEI`/`DEO` (`ram` and `dev` are distinct arrays in the upstream cores — `STA` never changes device state and `DEO` never changes RAM; the older "zero page serves double duty as the device page" wording is folklore). Zero-page variables and device port labels do share one assembler label space, so keep them laid out so they never collide (see uxn-app §8.2). Program code loads from `0x0100`.
+
+Each Uxn stack is 256 bytes and circular: on overflow or underflow the pointer wraps and execution continues — the stock VM has no fault detection (per uxntal(7)). For two-byte ports, a `DEI2` side effect (if any) triggers on reading the most-significant byte and a `DEO2` side effect triggers on writing the least-significant byte.
 
 Each device owns 16 bytes of registers, called **ports**. A port that carries a 16-bit value occupies two consecutive bytes; the tables below treat such pairs as one row. Ports that hold a code address evaluated on device events are called **vectors**.
 
@@ -35,7 +37,7 @@ Reserved pages exist for implementations to experiment with; a portable ROM neve
 | --- | --- | --- | --- |
 | `00` | short | v | Unused in the base spec |
 | `expansion` | short | w | Points at an expansion operation record (below) |
-| `wst` | byte | r/w | Working stack pointer: reading yields the depth, writing rewinds |
+| `wst` | byte | r/w | Working stack pointer, 79K port view: `DEI` reports the vector-entry depth (never the live in-vector depth — the core runs stack ops on an internal copy), a rewind `DEO` updates only this port view and is discarded when `BRK` restores the entry pointers |
 | `rst` | byte | r/w | Return stack pointer, same deal |
 | `metadata` | short | w | Address of the rom's metadata block (uxn-app §7.1); advisory — the emulator may ignore it |
 | `r`, `g`, `b` | short | w | Theme channels; the screen derives its four colors from them |
@@ -48,9 +50,9 @@ An operation record is one op byte plus fields, written into memory; pointing `e
 
 | Op | Name | Fields | Effect |
 | --- | --- | --- | --- |
-| `00` | fill | length*2, bank*1, addr*2, value*1 | Repeat `value` across `length` bytes |
-| `01` | cpyl | length*2, src bank*1, src addr*2, dst bank*1, dst addr*2 | Copy forward, first byte first |
-| `02` | cpyr | length*2, src bank*1, src addr*2, dst bank*1, dst addr*2 | Copy backward, last byte first |
+| `00` | fill | length*2, bank*2, addr*2, value*1 | Repeat `value` across `length` bytes |
+| `01` | cpyl | length*2, src bank*2, src addr*2, dst bank*2, dst addr*2 | Copy forward, first byte first |
+| `02` | cpyr | length*2, src bank*2, src addr*2, dst bank*2, dst addr*2 | Copy backward, last byte first |
 
 The forward/backward pair exists so overlapping regions can be copied safely in either direction.
 
@@ -74,7 +76,7 @@ The three shorts carry 4 bits per channel each. Writing a `.theme` file's 6 byte
 
 The `type` byte classifies the stream: `0` nothing queued, `1` stdin, `2` argument text, `3` the space between two arguments, `4` end marker. Spacers and end markers are always line feeds. When command-line arguments exist, the vector fires for them before the reset vector ever runs — a ROM that inspects arguments must be prepared for that ordering.
 
-The wiki port table also shows ports `0x1c` (`addr`), `0x1e` (`mode`) and `0x1f` (`exec`) that the spec text never describes — apparently an in-progress console expansion. Treat them as undocumented and reserved; a portable ROM must not rely on them.
+The wiki port table also shows ports `0x1c` (`addr`), `0x1e` (`mode`) and `0x1f` (`exec`) that the spec text never describes — apparently an in-progress console expansion. Treat them as undocumented and reserved; a portable ROM must not rely on them. The 79K headless `uxncli` additionally writes `0x1a`/`0x1b` (`debug`) as one/two hex bytes to stderr; `uxn2` does not answer them.
 
 Output is strictly byte-at-a-time: printing a string means one `DEO` per character, typically in a walk-the-string loop.
 
@@ -92,8 +94,8 @@ The utility profile allows a host to drop a byte into console input as an option
 | `width` | short | r/w | Requested on write; always reports the true value on read |
 | `height` | short | r/w | Same contract as width |
 | `auto` | byte | w | Auto-advance mode for repeated draws (below) |
-| `x`, `y` | short | w | Drawing position, signed |
-| `addr` | short | w | Address of the sprite data to draw |
+| `x`, `y` | short | r/w | Drawing position, signed; 79K: readable, reporting the live position |
+| `addr` | short | r/w | Address of the sprite data to draw; 79K: readable |
 | `pixel` | byte | w | Plot or fill operation (below) |
 | `sprite` | byte | w | Blit operation (below) |
 

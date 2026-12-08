@@ -83,7 +83,7 @@ Each 16-byte device page (0x00, 0x10, ..., 0xf0) binds a handler object implemen
 4.2 Standard Varvara Devices (Stage 1)
  * System (0x00–0x0f) (real Varvara layout, not the SPEC draft's shifted one):
    * 0x02/0x03: expansion* — points at an operation record: op byte, then fill 0x00 (length*, bank*, addr*, value*) or cpyl 0x01 / cpyr 0x02 (length*, src bank*, src addr*, dst bank*, dst addr*); bank fields are 16-bit page numbers, copies are clamped to the 64 KB bank end, cpyr copies last byte first for overlapping regions.
-   * 0x04/0x05: wst / rst pointer read/write (DEI reports depth, DEO rewinds).
+   * 0x04/0x05: wst / rst port view (Varvara 79K stock: DEI reports the vector-entry depth — the core runs stack ops on an internal pointer copy and restores them at BRK, so the live in-vector depth is never exposed; a rewind DEO updates only this port view, never the running stacks). The harness's strict-mode faults, AgentTest leak checks and debug snapshots read the live pointers directly — tooling views, not ROM-visible behavior.
    * 0x06/0x07: metadata* address storage (verified against ROM header convention ;meta #06 DEO2 at 0x0100).
    * 0x08–0x0d: System RGB color nibbles (r*, g*, b*).
    * 0x0e: debug — writing non-zero captures an immediate stack + zero-page snapshot into the diagnostic trace log.
