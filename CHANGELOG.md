@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-08
+
 - `System/wst` and `System/rst` (ports 0x04/0x05) now implement the Varvara 79K stock semantics — the port view is frozen at the vector-entry value for the whole vector, and a rewind `DEO` updates only the port-visible value, never the live stacks (the stock core runs stack ops on an internal copy of the pointers and restores them at `BRK`, which also re-arms the port view). Previously `DEI` returned the live in-vector depth and a rewind `DEO` actively drained the running stack — a VM flavor no stock emulator implements, which masked ROM-side dependencies on non-stock behavior (probes asserting live depth reads passed on the harness and failed on stock `uxncli`). Conformance probe: the 25-assertion `System/wst`/`rst` semantics ROM now produces byte-identical TAP under the harness and a stock `uxncli` built from the upstream 79K sources. AgentTest leak checks and debug snapshots intentionally keep reading the live pointers — they are tooling views, not ROM-visible behavior.
 
 ## [0.6.0] - 2026-12-08
