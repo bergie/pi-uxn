@@ -79,6 +79,17 @@ test("linter: ,&label JCN is flagged", async () => {
   assert.ok(result.violations.some((v) => v.rule === "SUSPECT_REL_JUMP"));
 });
 
+test("linter: a ~ token inside a comment is not an include", async () => {
+  // regression (uxnflo session 9): the comment text mentioned
+  // ~nonexistent-include.tal and the walk treated it as one
+  const result = await lint(fixtures("lint-comment-include.tal"));
+  assert.equal(result.files, 1); // only the entry file was visited
+  assert.equal(
+    result.violations.filter((v) => v.severity === "error").length,
+    0,
+  );
+});
+
 test("linter: @meta block over 256 bytes is flagged in app mode", async () => {
   const bad = fixtures("lint-meta-size.tal");
   const { writeFileSync } = await import("node:fs");

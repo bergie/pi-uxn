@@ -3,18 +3,22 @@
 /**
  * pi-uxn — Pi extension entrypoint.
  *
- * Registers four agent tools (uxn_lint, uxn_test, uxn_ui_sim,
- * uxn_inspect_rom), contributes the uxn-varvara skill, and adds a
- * file-save hook that checks *.tal modules and runs test ROMs the
- * moment they are written.
+ * Registers six agent tools (uxn_lint, uxn_test, uxn_ui_sim, uxn_run,
+ * uxn_sprite, uxn_inspect_rom), contributes the uxn-varvara skill, and
+ * adds a file-save hook that checks *.tal modules and runs test ROMs
+ * the moment they are written.
  */
 import { Type } from "typebox";
 import { lint } from "./src/linter.js";
-import { stackLintSource } from "./src/stacklint.js";
-import { runTests, uiSim, lintPass } from "./src/runner.js";
+import { stackLintSource, collectRoutines } from "./src/stacklint.js";
+import { runTests, uiSim, lintPass, runProgram } from "./src/runner.js";
 import { inspectRom } from "./src/inspector.js";
+import { assemble } from "./src/assembler.js";
 import { runUxnlin, runUxnbal } from "./src/toolchain.js";
+import { analyzeLayout, formatMemMap } from "./src/memmap.js";
+import { encodeIcn, decodeIcn } from "./src/icn.js";
 import * as path from "node:path";
+import * as fs from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -97,7 +101,7 @@ export default function (pi) {
     name: "uxn_lint",
     label: "Uxn Lint",
     description:
-      "Statically lint a .tal file and its ~include tree: stack signatures, zero-page placement, metadata header, module size, suspicious jumps. If the source assembles, also runs whole-program stack-effect inference over the ROM (UNDERFLOW, SIGNATURE_MISMATCH, FLAG_HIGH_BYTE, INDIRECT_CALL). Also runs the vendored upstream ROM linters on the built-in VM: uxnlin (redundant/unsafe pattern rules) and uxnbal (declared stack effects vs actual routine balance). Run this before assembling.",
+      "Statically lint a .tal file and its ~include tree: stack signatures, zero-page placement, metadata header, module size, suspicious jumps. If the source assembles, also runs whole-program stack-effect inference over the ROM (UNDERFLOW, SIGNATURE_MISMATCH, FLAG_HIGH_BYTE, INDIRECT_CALL) and layout checks (RAM region overlapping the ROM image, overlapping regions, zero-page cells in the device pages, .farlabel truncation warnings). Also runs the vendored upstream ROM linters on the built-in VM: uxnlin (redundant/unsafe pattern rules) and uxnbal (declared stack effects vs actual routine balance). Opt-in: map=true appends a zero-page/region/footprint memory map, signatures=true a compact @label ( before -- after ) API sheet. Run this before assembling.",
     parameters: Type.Object({
       entryFile: Type.String({ description: "Path to the entry .tal file" }),
       mode: Type.Optional(
@@ -110,6 +114,18 @@ export default function (pi) {
         Type.Boolean({
           description:
             "Also run the vendored uxnlin/uxnbal ROMs on the VM (default true)",
+        }),
+      ),
+      map: Type.Optional(
+        Type.Boolean({
+          description:
+            "Append a memory map: zero-page cells with sizes and free ranges, RAM reservations, ROM footprint, and layout collision findings (RAM region overlapping the ROM image, overlapping reservations, zero-page cells in the device pages)",
+        }),
+      ),
+      signatures: Type.Optional(
+        Type.Boolean({
+          description:
+            "Append a compact API sheet: every @label with its ( before -- after ) signature comment, grouped by file",
         }),
       ),
     }),
@@ -153,15 +169,67 @@ export default function (pi) {
           .join("\n");
         headerParts.push(fmt);
       }
+      // layout analysis over the assembled ROM: collision findings are
+      // always reported when the source assembles (they are the
+      // silent-corruption class — ROM growing through RAM reservations);
+      // the full map and the signature sheet are opt-in
+      /** @type {string | null} */
+      let mapBlock = null;
+      /** @type {string | null} */
+      let signatureBlock = null;
+      try {
+        const asm = await assemble(params.entryFile);
+        if (asm.ok && asm.layout && asm.romBytes !== undefined) {
+          const analysis = analyzeLayout(asm.layout, {
+            romBytes: asm.romBytes,
+          });
+          if (analysis.findings.length > 0) {
+            headerParts.push(
+              analysis.findings
+                .map((f) => `${f.file}:${f.line} [${f.rule}] ${f.message}`)
+                .join("\n"),
+            );
+          }
+          if (params.map) mapBlock = formatMemMap(analysis);
+        }
+        for (const w of asm.warnings ?? []) {
+          headerParts.push(`[DOT_LABEL_FAR] ${w}`);
+        }
+      } catch {
+        // assembly failures are reported by uxn_test / uxn_run
+      }
+      if (params.signatures) {
+        const routines = await collectRoutines(params.entryFile);
+        /** @type {Map<string, typeof routines>} */
+        const byFile = new Map();
+        for (const r of routines) {
+          const list = byFile.get(r.file) ?? [];
+          list.push(r);
+          byFile.set(r.file, list);
+        }
+        /** @type {string[]} */
+        const sheet = [];
+        for (const [file, list] of byFile) {
+          sheet.push(`${path.basename(file)}:`);
+          for (const r of list.sort((a, b) => a.line - b.line)) {
+            sheet.push(`  @${r.name} ( ${r.declared ?? "?"} )`);
+          }
+        }
+        signatureBlock = sheet.join("\n") || "(no routines)";
+      }
+      /** @type {string[]} */
+      const textParts = [...headerParts, ...upstreamLines];
+      if (mapBlock) textParts.push(mapBlock);
+      if (signatureBlock) textParts.push(signatureBlock);
       return {
-        content: [
-          { type: "text", text: [...headerParts, ...upstreamLines].join("\n") },
-        ],
+        content: [{ type: "text", text: textParts.join("\n\n") }],
         details: {
           violations,
           errorCount: errors,
           upstream,
           stack: stack ? { count: stack.violations.length } : null,
+          mapBlock,
+          signatureBlock,
         },
       };
     },
@@ -373,6 +441,197 @@ export default function (pi) {
         content: [{ type: "text", text: lines.join("\n") }],
         details: result,
       };
+    },
+  });
+
+  pi.registerTool({
+    name: "uxn_run",
+    label: "Uxn Run",
+    description:
+      "Assemble (or load a .rom) and run any ROM headlessly with scripted Console input (stdin bytes first, then uxn2-protocol arguments), then dump state: exit status and fault with resolved symbol, stacks + zero page, device-page table, live RAM regions by address or @symbol (memory addresses, not ROM file offsets), and the File-device write/read trace. Stock-emulator semantics. Use for probes and graph/kernel ROMs; use uxn_test for TAP suites and uxn_ui_sim for screens.",
+    parameters: Type.Object({
+      entryFile: Type.String({
+        description: "Path to the .tal source or an assembled .rom",
+      }),
+      args: Type.Optional(
+        Type.Array(Type.String(), {
+          description: "Console arguments (uxn2 CLI protocol, type 2/3/4)",
+        }),
+      ),
+      stdin: Type.Optional(
+        Type.String({ description: "Stdin bytes fed as Console type 1" }),
+      ),
+      workDir: Type.Optional(
+        Type.String({
+          description: "Sandbox root for the File device (default: cwd)",
+        }),
+      ),
+      maxCycles: Type.Optional(
+        Type.Number({
+          description:
+            "Cycle budget per vector (default 50M, console-tool scale)",
+        }),
+      ),
+      dumpStacks: Type.Optional(
+        Type.Boolean({
+          description: "Dump WST/RST hex and non-zero zero-page bytes at halt",
+        }),
+      ),
+      dumpDevices: Type.Optional(
+        Type.Boolean({
+          description: "Dump non-zero device ports per page at halt",
+        }),
+      ),
+      dumpFiles: Type.Optional(
+        Type.Boolean({
+          description:
+            "Trace File-device operations (open/read/write/stat/delete with success and byte counts)",
+        }),
+      ),
+      dumpMemory: Type.Optional(
+        Type.Array(Type.String(), {
+          description:
+            'Live RAM regions to dump at halt, e.g. "0x7e59:32" or "@state:16" (default 16 bytes; symbols resolve from the .sym map)',
+        }),
+      ),
+    }),
+    async execute(
+      /** @type {string} */ _toolCallId,
+      /** @type {any} */ params,
+    ) {
+      const summary = await runProgram(params.entryFile, {
+        args: params.args,
+        stdin: params.stdin,
+        workDir: params.workDir,
+        maxCycles: params.maxCycles,
+        dumpStacks: params.dumpStacks,
+        dumpDevices: params.dumpDevices,
+        dumpFiles: params.dumpFiles,
+        dumpMemory: params.dumpMemory,
+      });
+      const state = summary.failure
+        ? "FAULT"
+        : summary.halted
+          ? `HALT exit=${summary.exitCode}`
+          : "RUNNING (budget exhausted or BRK without state)";
+      const parts = [
+        `${summary.ok ? "OK" : "FAIL"} ${state}, ${Number(summary.cycles).toLocaleString("en-US")} cycles`,
+        summary.failure ?? "",
+        summary.stdout ? `stdout:\n${summary.stdout}` : "",
+        summary.stderr ? `stderr:\n${summary.stderr}` : "",
+        summary.lintBlock ? `lint:\n${summary.lintBlock}` : "",
+        ...(summary.stacks ?? []),
+        summary.devices ? `devices:\n${summary.devices}` : "",
+        ...(summary.memory ?? []),
+        summary.files ? `files:\n${summary.files.join("\n")}` : "",
+      ];
+      return {
+        content: [{ type: "text", text: parts.filter(Boolean).join("\n\n") }],
+        details: summary,
+      };
+    },
+  });
+
+  pi.registerTool({
+    name: "uxn_sprite",
+    label: "Uxn Sprite",
+    description:
+      "Convert ASCII pixel grids to Uxn sprite bytes (ICN/CHR) and back. Encode: rows of '.'/'#' (1bpp) or '.'/'-'/'+'/'#' (2bpp), width a multiple of 8, any height — returns per-tile hex plus one paste-ready block. Decode: hex string or a raw .icn/.chr file, with a columns option for multi-tile sprites. Bit packing mirrors the VM's sprite blender (2bpp = plane-separated halves). Never hand-pack sprite bits.",
+    parameters: Type.Object({
+      mode: Type.Union([Type.Literal("encode"), Type.Literal("decode")]),
+      pixels: Type.Optional(
+        Type.Array(Type.String(), {
+          description:
+            "encode: one string per pixel row, e.g. ['..##....', '.#..#...']; chars . # (1bpp) or . - + # (2bpp)",
+        }),
+      ),
+      data: Type.Optional(
+        Type.String({
+          description:
+            "decode: sprite bytes as hex (whitespace/separators ignored)",
+        }),
+      ),
+      file: Type.Optional(
+        Type.String({
+          description:
+            "decode: path to a raw .icn/.chr asset file (overrides data)",
+        }),
+      ),
+      bpp: Type.Optional(
+        Type.Union([Type.Literal(1), Type.Literal(2)], {
+          description: "bits per pixel (default 1)",
+        }),
+      ),
+      columns: Type.Optional(
+        Type.Number({
+          description:
+            "decode: tile columns for multi-tile sprites (default 1)",
+        }),
+      ),
+    }),
+    async execute(
+      /** @type {string} */ _toolCallId,
+      /** @type {any} */ params,
+    ) {
+      const bpp = params.bpp === 2 ? 2 : 1;
+      if (params.mode === "encode") {
+        const result = encodeIcn(params.pixels ?? [], { bpp });
+        if (!result.ok) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: `encode failed:\n${result.errors.map((e) => `- ${e.message}`).join("\n")}`,
+              },
+            ],
+            details: result,
+          };
+        }
+        const tileLines = result.tiles.map(
+          (t) => `tile ${t.x},${t.y}: ${t.hex}`,
+        );
+        const text = [
+          `${result.width}x${result.height} (${result.columns}x${result.rows} tiles, ${bpp}bpp):`,
+          ...tileLines,
+          `paste-ready:\n${result.hex}`,
+        ].join("\n");
+        return { content: [{ type: "text", text }], details: result };
+      }
+      /** @type {string | Uint8Array} */
+      let input;
+      if (params.file) {
+        input = fs.readFileSync(params.file);
+      } else if (params.data) {
+        input = params.data;
+      } else {
+        return {
+          content: [
+            { type: "text", text: "decode needs `data` (hex) or `file`" },
+          ],
+        };
+      }
+      const result = decodeIcn(input, {
+        bpp,
+        columns: params.columns ?? 1,
+      });
+      if (!result.ok) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `decode failed:\n${result.errors.map((e) => `- ${e.message}`).join("\n")}`,
+            },
+          ],
+          details: result,
+        };
+      }
+      const tileLines = result.tiles.map((t) => `tile ${t.x},${t.y}: ${t.hex}`);
+      const text = [
+        `${result.columns * 8}x${result.rows * 8} (${result.columns}x${result.rows} tiles, ${bpp}bpp):`,
+        ...result.grids,
+        ...tileLines,
+      ].join("\n");
+      return { content: [{ type: "text", text }], details: result };
     },
   });
 

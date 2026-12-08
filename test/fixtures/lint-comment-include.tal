@@ -1,0 +1,14 @@
+( comment-state probe: the include-looking token lives inside a comment )
+|00 @System &vector $2 &expansion $2 &wst $1 &rst $1 &metadata $2 &r $2 &g $2 &b $2 &debug $1 &state $1
+
+( this comment mentions ~nonexistent-include.tal and must not resolve )
+
+|0100
+@on-reset ( -> )
+	;meta #06 DEO2
+BRK
+
+@meta 00
+	"Comnt 0a "t 00
+	01
+	56 0050
