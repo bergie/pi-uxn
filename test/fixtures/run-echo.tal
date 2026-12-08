@@ -1,0 +1,35 @@
+( runner probe: echoes stdin bytes, echoes argument bytes, then writes
+  a file through the File device and halts with exit code 0 )
+|00 @System &vector $2 &expansion $2 &wst $1 &rst $1 &metadata $2 &r $2 &g $2 &b $2 &debug $1 &state $1
+|10 @Console &vector $2 &read $5 &type $1 &write $1 &error $1
+|a0 @File1 &vector $2 &success $2 &stat $2 &delete $1 &append $1 &name $2 &length $2 &read $2 &write $2
+@saved $2
+
+|0100
+@on-reset ( -> )
+	;meta #06 DEO2
+	#abcd .saved STZ2
+	;on-console .Console/vector DEO2
+	BRK
+
+@on-console ( -> )
+	.Console/type DEI
+	DUP #04 EQU ?&end
+	POP
+	.Console/read DEI .Console/write DEO
+	JMP2r
+	&end POP
+	#0a .Console/write DEO
+		;out-name .File1/name DEO2
+		#0006 .File1/length DEO2
+		;payload .File1/write DEO2
+		#80 .System/state DEO
+	JMP2r
+
+@out-name "out.txt 00
+@payload "hello! 00
+
+@meta 00
+	"Runpr 0a "obe 00
+	01
+	56 0050

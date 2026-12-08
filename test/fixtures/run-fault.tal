@@ -1,0 +1,7 @@
+( fault probe: pops from an empty working stack under strict traps )
+|00 @System &vector $2 &expansion $2 &wst $1 &rst $1 &metadata $2 &r $2 &g $2 &b $2 &debug $1 &state $1
+
+|0100
+@on-reset ( -> )
+	POP
+BRK
