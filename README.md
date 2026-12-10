@@ -25,6 +25,18 @@ npm run update-roms   # downloads from rabbits.srht.site and validates the metad
 
 Set `PI_UXN_ROMS_DIR` to look for toolchain ROMs elsewhere. The console-ROM driver (`src/clitool.js`) implements the upstream uxn2 CLI protocol (`Console/type = has_args` before boot, argument chars with type `0x2`, `\n` separators with `0x3`/`0x4`).
 
+## Assembler engines and options
+
+`assemble(entryPath, options)` in `src/assembler.js` dispatches between three engines that all return the same result shape (`.ok`, `romPath`, `romBytes`, `symbols`, `errors`), so callers never care which one ran:
+
+- `engine: 'js'` (default) — the built-in two-pass assembler in `src/uxntal.js`. Options: `outPath` (unique per call by default, so two engines in one process never share an output file) and `maxCycles` for the ROM engine.
+- `engine: 'uxnasm'` — the external C `uxnasm` binary via `node:child_process`, located through `PI_UXN_UXNASM` or `PATH` (option `uxnasmPath`).
+- `engine: 'drifblim'` — the vendored upstream drifblim ROM run on the built-in VM through the console CLI driver, reading the source and writing the `.rom`/`.sym` pair through the File-device sandbox (option `maxCycles`). Toolchain ROMs are found via `PI_UXN_ROMS_DIR`, then the vendored copies.
+
+Why the JS assembler is the default despite drifblim existing: it returns diagnostics as structured data instead of printed prose that would need re-parsing; it needs no ROM execution, so assembly works before the VM is trusted and cannot be broken by a VM bug; and it exposes symbols, layout and warnings as in-process objects that the lint passes (zero-page placement, stack-effect inference, memory maps) consume directly, with no cycle budget or File-device hop. The cost is drift from upstream syntax changes, which is why it is held honest by the conformance suite: `test/conformance.test.js` asserts the JS assembler produces byte-identical ROMs for the upstream opctest and uxntal-acid fixtures, with goldens captured from the stock drifloon/drifblim builds.
+
+The JS assembler implements the current 54K semantics: pad runes take label bodies (`|label` pads absolutely, `$label` relatively, `/sub` and `&sub` are scope-relative and must already be defined), macros can be scoped (`%macros/name`, invoked as `/name` inside the scope or by full path from outside), comments open on any `(` token, and — like drifloon — it permits writes and pads below the current end (rewind), with ROM length tracked monotonically and trailing zeros trimmed.
+
 ## How it works
 
 Everything is implemented in vanilla JavaScript with zero runtime npm dependencies:
