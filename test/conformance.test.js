@@ -60,17 +60,36 @@ test("conformance: opctest runs byte-identical under the JS VM and stock uxncli"
   );
 });
 
-test("conformance: uxntal acid (54K pad-rune label semantics)", {
-  skip: "assembler gap: 54K `|label` pads, `/`-scoped sublabel pads and forward pad references are not implemented (padlab section, acid.tal:23) — see test header",
-}, () => {
+test("conformance: uxntal acid assembles byte-identical with stock drifblim", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "uxn-acid-"));
   const a = assembleTal(fixture("uxntal-acid.tal"), {
     romPath: path.join(tmp, "acid.rom"),
     symPath: path.join(tmp, "acid.rom.sym"),
   });
-  assert.equal(
-    a.ok,
-    true,
-    "acid must assemble under a 54K-conformant assembler",
+  assert.equal(a.ok, true, "assemble failed: " + JSON.stringify(a.errors));
+  assert.ok(a.rom !== undefined, "assemble produced no ROM");
+  const golden = fs.readFileSync(fixture("uxntal-acid.rom"));
+  assert.equal(a.rom.length, golden.length, "ROM size differs from stock");
+  assert.ok(
+    Buffer.from(a.rom).equals(golden),
+    "assembled bytes differ from stock drifblim output",
   );
+});
+
+test("conformance: uxntal acid self-checks pass on the JS VM", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "uxn-acid-run-"));
+  const a = assembleTal(fixture("uxntal-acid.tal"), {
+    romPath: path.join(tmp, "acid.rom"),
+    symPath: path.join(tmp, "acid.rom.sym"),
+  });
+  assert.equal(a.ok, true, "assemble failed: " + JSON.stringify(a.errors));
+  assert.ok(a.rom !== undefined, "assemble produced no ROM");
+  const m = createToolMachine(here);
+  const r = runCliRom(m, Buffer.from(a.rom), [], {});
+  assert.equal(r.ok, true, "acid ROM faulted: " + JSON.stringify(r.fault));
+  const lines = r.stdout.split("\n").filter((l) => l.length > 0);
+  assert.ok(lines.length >= 20, "acid printed too few checks: " + r.stdout);
+  for (const line of lines) {
+    assert.ok(line.endsWith(" pass"), `acid check failed: ${line}`);
+  }
 });

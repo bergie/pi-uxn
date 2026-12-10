@@ -235,12 +235,17 @@ function findUxncli() {
 const stockUxnasm = findUxnasm();
 const stockUxncli = findUxncli();
 
-/** Every fixture that participates in assembler parity. */
+/** Every fixture that participates in assembler parity. The 54K acid
+ *  fixture is excluded: its reference tool is drifblim/drifloon (the
+ *  54K assembler), not the C uxnasm, and it is covered by its own
+ *  conformance test in conformance.test.js. */
 function* fixtureCorpus() {
   const roots = [path.join(here, "fixtures"), fixtures];
   for (const root of roots) {
     for (const name of fs.readdirSync(root)) {
-      if (name.endsWith(".tal")) yield path.join(root, name);
+      if (name.endsWith(".tal") && name !== "uxntal-acid.tal") {
+        yield path.join(root, name);
+      }
     }
   }
 }

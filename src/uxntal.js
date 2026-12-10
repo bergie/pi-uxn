@@ -20,7 +20,9 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 const PAGE = 0x0100;
-const RUNES = '|$@&,_.-;=!?#"%~';
+// Rune-initial characters rejected in label/macro names: the rune LUT set
+// plus the lambda braces (name/validate rejects lambda-prefixed names).
+const RUNES = '|$@&,_.-;=!?#"%~()[]{}';
 const HEXAD = "0123456789abcdef";
 const OPS = [
   "LIT",
@@ -174,17 +176,11 @@ class Source {
  * Two-pass Uxntal assembler.
  */
 class Assembler {
-  /**
-   * @param {{allowRewind?: boolean}} [options]
-   */
-  constructor(options = {}) {
+  constructor() {
     /** @type {Uint8Array} */
     this.data = new Uint8Array(0x10000);
     this.ptr = PAGE;
     this.length = 0;
-    /** deliberate multi-region layouts: pads to lower addresses are
-     *  legal (the write pointer rewinds over already-emitted regions) */
-    this.allowRewind = options.allowRewind ?? false;
     this.scope = "on-reset";
     /** @type {Map<string, {addr: number, refs: number}>} labels in definition order */
     this.labels = new Map();
@@ -238,12 +234,26 @@ class Assembler {
   }
 
   /**
+   * Unpack a name token per the 54K scope rules: `/x` and `&x` name a
+   * sublabel of the current scope, other names pass through unchanged
+   * (full paths are already scope-qualified). Lambda-prefixed names are
+   * not valid references.
    * @param {string} name
+   * @returns {string | null}
+   */
+  unpackName(name) {
+    if (name[0] === "&" || name[0] === "/") {
+      return `${this.scope}/${name.slice(1)}`;
+    }
+    return name[0] === "{" ? null : name;
+  }
+
+  /**
+   * @param {string} name - unpacked (scope-resolved) label name
    * @returns {{addr: number, refs: number} | undefined}
    */
   findLabel(name) {
-    const key = name.startsWith("&") ? `${this.scope}/${name.slice(1)}` : name;
-    return this.labels.get(key);
+    return this.labels.get(name);
   }
 
   /**
@@ -260,7 +270,8 @@ class Assembler {
    * @returns {boolean}
    */
   makelabel(name, setScope) {
-    const full = name.startsWith("&") ? `${this.scope}/${name.slice(1)}` : name;
+    const full = /** @type {string} */ (this.unpackName(name));
+    if (full === null) return this.fail("Label invalid");
     if (this.labels.size >= 0x1000) return this.fail("Labels limit exceeded");
     if (isInvalidName(full)) return this.fail("Label invalid");
     if (this.macros.has(full)) return this.fail("Label duplicate");
@@ -292,10 +303,8 @@ class Assembler {
       this.lambdaStack.push(this.lambdaLen);
       name = this.makelambdaName(this.lambdaLen++);
       if (label.length > 1) return this.fail("Label invalid");
-    } else if (label[0] === "&" || label[0] === "/") {
-      name = `${this.scope}/${label.slice(1)}`;
     } else {
-      name = label;
+      name = /** @type {string} */ (this.unpackName(label));
     }
     this.refs.push({
       name,
@@ -315,13 +324,19 @@ class Assembler {
     const rel = w[0] === "$" ? this.ptr : 0;
     const from = this.ptr;
     const body = w.slice(1);
+    let value;
     if (isHex(body)) {
-      this.ptr = (shex(body) + rel) & 0xffff;
+      value = shex(body);
     } else {
-      const l = this.findLabel(body);
+      // 54K pad semantics: the pad body may name an already-defined
+      // label — absolute pads move the head to it, relative pads by it.
+      // Forward references are invalid: the head must move now.
+      const unpacked = this.unpackName(body);
+      const l = unpacked === null ? undefined : this.findLabel(unpacked);
       if (!l) return this.fail("Padding invalid");
-      this.ptr = (l.addr + rel) & 0xffff;
+      value = l.addr;
     }
+    this.ptr = (value + rel) & 0xffff;
     // layout record: absolute pads always (they mark region starts and
     // RAM reservations); relative pads only when they advance (fields)
     if (w[0] === "|" || this.ptr > from) {
@@ -345,8 +360,8 @@ class Assembler {
   writebyte(b) {
     if (this.ptr < PAGE) return this.fail("Writing zero-page");
     if (this.ptr >= 0x10000) return this.fail("Writing outside memory");
-    if (!this.allowRewind && this.ptr < this.length)
-      return this.fail("Writing rewind");
+    // 54K: writes below the current end are legal (the source is the
+    // authority); the ROM end stays monotonic like the upstream boundary
     this.data[this.ptr++] = b & 0xff;
     if (b & 0xff && this.ptr > this.length) this.length = this.ptr;
     return true;
@@ -445,25 +460,24 @@ class Assembler {
   }
 
   /**
-   * Parse and emit a macro body.
+   * Parse and emit a macro body: a stored token stream, re-tokenized
+   * (with comment nesting) at use time so scope-dependent tokens like
+   * `&sub` resolve in the caller's scope.
    * @param {string} body
    * @returns {boolean}
    */
   walkmacro(body) {
-    /** @type {number[]} */
-    let chars = [];
-    for (let i = 0; i <= body.length; i++) {
-      const c = i < body.length ? body.charCodeAt(i) : 0;
-      if (c < 0x21 || i === body.length) {
-        const token = Buffer.from(chars).toString("latin1");
-        chars = [];
-        if (token.length > 0 && !this.parse(token)) return false;
-        continue;
+    const src = new Source(Buffer.from(body, "latin1"), this.filePath);
+    for (;;) {
+      const token = src.nextToken();
+      if (src.tokenError) {
+        this.token = "<token>";
+        return this.fail("Token size exceeded");
       }
-      if (chars.length >= 0x2f) return this.fail("Token size exceeded");
-      chars.push(c);
+      if (token === null) return true;
+      this.token = token;
+      if (!this.parse(token, src)) return false;
     }
-    return true;
   }
 
   /**
@@ -543,12 +557,14 @@ class Assembler {
       case undefined:
         return true;
       case "(": {
-        if ((w.charCodeAt(1) || 0) <= 0x20 && w.length === 1) {
-          if (!src) return this.fail("Comment incomplete");
-          return this.walkcomment(src);
-        }
-        return this.fail("Invalid word");
+        // any '(' token opens a comment (the stream walker consumes to
+        // the matching ')' — including tokens like "(a" or "2+3*(5-2)")
+        if (!src) return this.fail("Comment incomplete");
+        return this.walkcomment(src);
       }
+      case ")":
+        // stray close paren outside a comment: ignored like upstream
+        return true;
       case "%": {
         const name = w.slice(1);
         if (this.macros.size >= 0x100)
@@ -627,8 +643,15 @@ class Assembler {
     }
     if (isHex(w)) return this.writehex(w);
     if (isOpc(w)) return this.writebyte(/** @type {number} */ (findOpcode(w)));
-    const macro = this.findMacro(w);
-    if (macro !== undefined) return this.walkmacro(macro);
+    // 54K: scoped macros — `/name` and `&name` resolve against the
+    // current scope first (macros before labels, like upstream)
+    if (w[0] === "/" || w[0] === "&") {
+      const scoped = this.findMacro(`${this.scope}/${w.slice(1)}`);
+      if (scoped !== undefined) return this.walkmacro(scoped);
+    } else {
+      const macro = this.findMacro(w);
+      if (macro !== undefined) return this.walkmacro(macro);
+    }
     return (
       this.makeref(w, " ", this.ptr + 1) &&
       this.writebyte(0x60) &&
@@ -744,11 +767,11 @@ class Assembler {
 /**
  * Assemble a .tal file with the pure-JS assembler.
  * @param {string} entryPath
- * @param {{romPath: string, symPath: string, allowRewind?: boolean}} out
+ * @param {{romPath: string, symPath: string}} out
  * @returns {TalResult}
  */
 export function assembleTal(entryPath, out) {
-  const asm = new Assembler({ allowRewind: out?.allowRewind ?? false });
+  const asm = new Assembler();
   asm.filePath = path.resolve(entryPath);
   if (!asm.assembleFile(path.resolve(entryPath))) {
     return { ok: false, notes: asm.notes, errors: asm.errors };

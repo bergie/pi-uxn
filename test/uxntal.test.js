@@ -143,29 +143,22 @@ test("pads absolute and relative, and trailing zeros trim", () => {
   assert.equal(rom[5], 0x05);
 });
 
-test("allowRewind permits multi-region layouts", async () => {
+test("pads and writes may rewind over emitted regions (54K)", async () => {
   const tal = tmp("rewind.tal");
-  // a region at a low address after a higher one: the pointer rewinds
+  // a region at a low address after a higher one: the pointer rewinds;
+  // 54K assemblers (drifloon) treat the source as the authority and do
+  // not reject writes below the current end
   fs.writeFileSync(tal, "|0100 BRK |9000 #12 BRK |2000 #34 BRK\n");
-  const strict = assembleTal(tal, {
-    romPath: tmp("rewind-strict.rom"),
-    symPath: tmp("rewind-strict.rom.sym"),
+  const result = assembleTal(tal, {
+    romPath: tmp("rewind.rom"),
+    symPath: tmp("rewind.rom.sym"),
   });
-  assert.equal(strict.ok, false);
-  const relaxed = assembleTal(tal, {
-    romPath: tmp("rewind-relaxed.rom"),
-    symPath: tmp("rewind-relaxed.rom.sym"),
-    allowRewind: true,
-  });
-  assert.equal(relaxed.ok, true, JSON.stringify(relaxed.errors));
+  assert.equal(result.ok, true, JSON.stringify(result.errors));
   // monotonic length: the later rewind does not shrink the tracked end
-  const rom = fs.readFileSync(tmp("rewind-relaxed.rom"));
+  const rom = fs.readFileSync(tmp("rewind.rom"));
   assert.equal(rom.length, 0x9002 - 0x100); // through the |9000 LIT operand
   assert.equal(rom[0x9001 - 0x100], 0x12);
   assert.equal(rom[0x2001 - 0x100], 0x34);
-  // and through assemble() options
-  const viaAsm = await assemble(tal, { engine: "js", allowRewind: true });
-  assert.equal(viaAsm.ok, true, JSON.stringify(viaAsm.errors));
 });
 
 test("label and reference limits fit large multi-module flats", () => {
@@ -187,7 +180,6 @@ test("error cases surface with file and line", () => {
   const cases = [
     ["|0100 @x DUP @x BRK\n", "Label duplicate"],
     ["|0100 !nowhere BRK\n", "Label unknown: nowhere"],
-    ["|0100 #01 BRK |0100 #02 BRK\n", "Writing rewind"],
     ["|0100 BRK |0080 BRK\n", "Writing zero-page"],
     ["|0100 #123 BRK\n", "Hexadecimal invalid"],
     ["|0100 @1 BRK\n", "Label invalid"],
