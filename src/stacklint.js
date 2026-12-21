@@ -129,6 +129,21 @@ const NET = new Map([
   ["JMI", 0],
   ["JSI", -2],
   ["LDR2", 1],
+  // keep-mode: the operands stay, so the net is what the op pushes
+  ["LDAk", 1],
+  ["LDA2k", 2],
+  ["LDZk", 1],
+  ["LDZ2k", 2],
+  ["DEIk", 1],
+  ["DEI2k", 2],
+  ["EQUk", 1],
+  ["NEQk", 1],
+  ["GTHk", 1],
+  ["LTHk", 1],
+  ["EQU2k", 1],
+  ["NEQ2k", 1],
+  ["GTH2k", 1],
+  ["LTH2k", 1],
 ]);
 // return-mode variants: the operands and the result live on the return
 // stack, so the working-stack net is zero — except STH, which moves
@@ -164,9 +179,11 @@ for (const [n, v] of [...NET]) {
  * @param {Map<number, string>} symbols   address -> label
  * @param {CodeRoutine[]} routines        the code routines, from the
  *   source walk (the source is what distinguishes code from data)
+ * @param {string} [traceName]            when set, print one line per
+ *   simulated instruction of the named routine (depth accounting)
  * @returns {StackLintResult}
  */
-export function stackLint(rom, symbols, routines) {
+export function stackLint(rom, symbols, routines, traceName = undefined) {
   /** @type {StackLintResult['violations']} */
   const violations = [];
   /** @type {StackLintResult['inferred']} */
@@ -215,7 +232,7 @@ export function stackLint(rom, symbols, routines) {
   // and merge findings reflect the whole program, not an early pass
   for (const r of routines) {
     const prev = inferred.get(r.name);
-    simulate(r, true);
+    simulate(r, true, traceName === r.name);
     inferred.set(r.name, prev);
   }
 
@@ -274,7 +291,7 @@ export function stackLint(rom, symbols, routines) {
    * worklist; joins with divergent depths make the routine opaque (no
    * warning noise — real code legitimately merges branch shapes).
    */
-  function simulate(r, collect = true) {
+  function simulate(r, collect = true, trace = false) {
     const sig = r.declared ? parseSignature(r.declared) : null;
     const floor = sig ? -sig.in : -9999;
     /** @type {Map<number, number>} */
@@ -314,7 +331,11 @@ export function stackLint(rom, symbols, routines) {
         seen.set(pc, depth);
         const idx = pc - 0x0100;
         const op = rom[idx];
-        if (process.env.STACKLINT_DEBUG) console.error(`  @${r.name}+${pc - r.addr} op ${op.toString(16)} d ${depth}`);
+        if (trace) {
+          const short = (op & 0x20) !== 0, ret = (op & 0x40) !== 0, keep = (op & 0x80) !== 0;
+          const mn = op === 0x20 ? "JCI" : op === 0x40 ? "JMI" : op === 0x60 ? "JSI" : (op & 0xf0) === 0x80 ? (op & 0x20 ? "LIT2" : "LIT") : OPCODE_NAMES[op & 0x1f] + (short ? "2" : "") + (ret ? "r" : "") + (keep ? "k" : "");
+          console.error(`  ${r.name}+${pc - r.addr} ${mn} d ${depth}`);
+        }
         if (op === 0x00) {
           // BRK
           exits.add(depth);
@@ -358,8 +379,16 @@ export function stackLint(rom, symbols, routines) {
             pc += size;
             continue;
           }
-          // a jump outside the routine: an external tail-call (the
-          // scheduler) — the effect up to here is what we know
+          // a jump outside the routine: an external tail-call. When
+          // the target is a known routine (the `;args label` tail-call
+          // idiom), its net applies to the pushed arguments; otherwise
+          // the effect up to here is what we know.
+          const callee = byAddr.get(tgt) ?? null;
+          if (callee) {
+            const inf = inferred.get(callee.name);
+            depth += inf && inf.net !== null ? inf.net : 0;
+            if (depth < floor) underflow = true;
+          }
           sawEnd = true;
           endDepth = depth;
           depth = -1;
@@ -387,10 +416,20 @@ export function stackLint(rom, symbols, routines) {
           break;
         }
         if (keep) {
-          opaque = true;
-          depth = -1;
-          break;
-        } // keep-mode: rare
+          // keep-mode: the operands stay, so the net is what the op
+          // pushes — the loads and compares push their result, the
+          // arithmetic pushes its result
+          const keepNet = NET.get(mnem);
+          if (keepNet === undefined) {
+            opaque = true;
+            depth = -1;
+            break;
+          }
+          depth += keepNet;
+          if (depth < floor) underflow = true;
+          pc += 1;
+          continue;
+        } // keep-mode
         // JSR2 with a stack target: the direct-call resolution
         if (mnem === "JSR2") {
           const tgt = indirectTarget(pc);
@@ -417,8 +456,15 @@ export function stackLint(rom, symbols, routines) {
             break;
           }
           if (tgt !== null) {
-            // a resolvable tail-jump to another routine: the known
-            // convention is the scheduler/loop tail — treat as end
+            // a resolvable tail-jump to another routine: its net
+            // applies to the pushed arguments (the `;args label`
+            // tail-call idiom), then the walk ends here
+            const callee = byAddr.get(tgt) ?? null;
+            if (callee) {
+              const inf = inferred.get(callee.name);
+              depth += inf && inf.net !== null ? inf.net : 0;
+              if (depth < floor) underflow = true;
+            }
             exits.add(depth);
             sawEnd = true;
             endDepth = depth;
@@ -554,7 +600,7 @@ export function parseSignature(sig) {
  * @param {string} entryPath
  * @returns {Promise<StackLintResult | null>}
  */
-export async function stackLintSource(entryPath) {
+export async function stackLintSource(entryPath, options = {}) {
   const { routines, allLabels } = await collectRoutines(entryPath);
   if (routines.length === 0) return null;
   const { assemble } = await import("./assembler.js");
@@ -605,7 +651,7 @@ export async function stackLintSource(entryPath) {
     }
   }
   const valid = routines.filter((r) => r.addr >= 0x0100 && r.end > r.addr);
-  return stackLint(rom, sym, valid);
+  return stackLint(rom, sym, valid, options.trace);
 }
 
 /**
@@ -656,10 +702,13 @@ export async function collectRoutines(entryPath) {
         if (token.startsWith("@")) {
           const name = token.slice(1);
           allLabels.push(name);
-          // the body: scan forward until the next label or the first opcode
+          // the body: scan forward until the next label or the first
+          // opcode — comment blocks can be arbitrarily long (a routine
+          // headed by a seven-line comment is routine), so the window
+          // runs to the next label, capped well beyond prose length
           let declared = null;
           let isCode = false;
-          for (let i = li; i < Math.min(lines.length, li + 4); i++) {
+          for (let i = li; i < Math.min(lines.length, li + 64); i++) {
             const l2 = lines[i];
             const tk2 = i === li ? tokens : tokenizeLine(l2, false).tokens;
             const cm2 =
