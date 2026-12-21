@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-22
+
 - Follow-up inference fixes from the first real-tree audits: `JSI` now resolves as a direct call (previously opaque, so whole programs calling helpers through bare-label tail-calls or assembler-emitted `JSI` were unverifiable); out-of-range `JMI`/`JMP2` tail-calls apply the callee's net instead of recording the pushed arguments as a leak (the ";args label" tail-call idiom); keep-mode opcodes model as their push instead of going opaque; the routine-collection window scans to the next label (a seven-line comment block before the first opcode dropped a routine from the analysis); the CLI gains scripts/lint.mjs — source lint plus whole-program inference, stable file/routine baseline suppression, --strict, and --trace for per-instruction depth accounting — so repositories can wire advisory analysis into make without Node on their build path. The CLI also gains scripts/perf.mjs: scenario-driven cycle budgets for a built ROM (console argv, key events, frame vectors) — a phase over its budget fails with exit 1, the T-Deck class regression guard.
 ## [0.7.1] - 2026-12-21
 
