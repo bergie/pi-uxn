@@ -74,13 +74,13 @@ const NET = new Map([
   ["NEQ", -1],
   ["GTH", -1],
   ["LTH", -1],
-  ["JMP", 0],
-  ["JCN", -1],
-  ["STH", 0],
+  ["JMP", -1],
+  ["JCN", -2],
+  ["STH", -1],
   ["LDZ", 0],
   ["STZ", -2],
   ["LDR", 0],
-  ["STR", -3],
+  ["STR", -2],
   ["LDA", -1],
   ["STA", -3],
   ["DEI", 0],
@@ -92,7 +92,7 @@ const NET = new Map([
   ["AND", -1],
   ["ORA", -1],
   ["EOR", -1],
-  ["SFT", -2],
+  ["SFT", -1],
   ["STHr", 1],
   ["STH2", -2],
   ["STH2r", 2],
@@ -103,11 +103,11 @@ const NET = new Map([
   ["DUP2", 2],
   ["OVR2", 2],
   ["LDZ2", 1],
-  ["LDA2", 1],
+  ["LDA2", 0],
   ["DEI2", 1],
   ["STZ2", -3],
   ["STA2", -4],
-  ["STR2", -4],
+  ["STR2", -3],
   ["DEO2", -3],
   ["ADD2", -2],
   ["SUB2", -2],
@@ -116,7 +116,7 @@ const NET = new Map([
   ["AND2", -2],
   ["ORA2", -2],
   ["EOR2", -2],
-  ["SFT2", -2],
+  ["SFT2", -1],
   ["EQU2", -3],
   ["NEQ2", -3],
   ["GTH2", -3],
@@ -128,33 +128,19 @@ const NET = new Map([
   ["JCI", -1],
   ["JMI", 0],
   ["JSI", -2],
+  ["LDR2", 1],
 ]);
-// keep-mode variants: the operands stay on the stack, so the net is
-// just what the op pushes (loads push 1/2 bytes; compares push one
-// byte flag)
-NET.set("LDAk", 1);
-NET.set("LDA2k", 2);
-NET.set("LDZk", 1);
-NET.set("LDZ2k", 2);
-NET.set("DEIk", 1);
-NET.set("DEI2k", 2);
-NET.set("LDAkr", 1);
-NET.set("LDA2kr", 2);
-NET.set("LDZkr", 1);
-NET.set("LDZ2kr", 2);
-NET.set("EQUk", 1);
-NET.set("NEQk", 1);
-NET.set("GTHk", 1);
-NET.set("LTHk", 1);
-NET.set("EQU2k", 1);
-NET.set("NEQ2k", 1);
-NET.set("GTH2k", 1);
-NET.set("LTH2k", 1);
-// return-mode variants: the same effect, on the return stack
+// return-mode variants: the operands and the result live on the return
+// stack, so the working-stack net is zero — except STH, which moves
+// bytes onto the working stack. The explicit STHr/STH2r entries below
+// are final: the loop that generates the remaining r-variants skips
+// anything already ending in `r`, so set the STH family first.
+NET.set("STHr", 1);
+NET.set("STH2r", 2);
 for (const [n, v] of [...NET]) {
   if (n.endsWith("r")) continue;
-  if (n === "LIT" || n === "LIT2") continue;
-  NET.set(n + "r", v);
+  if (n === "LIT" || n === "LIT2" || n === "STH" || n === "STH2") continue;
+  NET.set(n + "r", 0);
 }
 
 /**
@@ -211,7 +197,7 @@ export function stackLint(rom, symbols, routines) {
     const romEnd = 0x0100 + rom.length;
     for (const r of routines) {
       const prev = inferred.get(r.name);
-      const res = simulate(r);
+      const res = simulate(r, false);
       if (res.net !== prev.net || res.opaque !== prev.opaque) changed = true;
       if (res.fellThrough && r.end < romEnd) {
         // the walk fell off the end: the next label is a continuation of
@@ -223,6 +209,14 @@ export function stackLint(rom, symbols, routines) {
       inferred.set(r.name, res);
     }
     if (!changed) break;
+  }
+
+  // final reporting pass: the callee nets have converged, so the branch
+  // and merge findings reflect the whole program, not an early pass
+  for (const r of routines) {
+    const prev = inferred.get(r.name);
+    simulate(r, true);
+    inferred.set(r.name, prev);
   }
 
   for (const r of routines) {
@@ -280,7 +274,7 @@ export function stackLint(rom, symbols, routines) {
    * worklist; joins with divergent depths make the routine opaque (no
    * warning noise — real code legitimately merges branch shapes).
    */
-  function simulate(r) {
+  function simulate(r, collect = true) {
     const sig = r.declared ? parseSignature(r.declared) : null;
     const floor = sig ? -sig.in : -9999;
     /** @type {Map<number, number>} */
@@ -304,7 +298,7 @@ export function stackLint(rom, symbols, routines) {
             // remaining balance check tracks the leanest path
             if (!joinWarned) {
               joinWarned = true;
-              violations.push({
+              if (collect) violations.push({
                 file: r.file,
                 line: r.line,
                 rule: "PATH_DIVERGENCE",
@@ -320,6 +314,7 @@ export function stackLint(rom, symbols, routines) {
         seen.set(pc, depth);
         const idx = pc - 0x0100;
         const op = rom[idx];
+        if (process.env.STACKLINT_DEBUG) console.error(`  @${r.name}+${pc - r.addr} op ${op.toString(16)} d ${depth}`);
         if (op === 0x00) {
           // BRK
           exits.add(depth);
@@ -335,6 +330,17 @@ export function stackLint(rom, symbols, routines) {
           const tgt = pc + 3 + (rel & 0x8000 ? rel - 0x10000 : rel);
           if (op === 0x20) depth -= 1;
           if (op === 0x60) {
+            // JSI: a direct call — the return address rides the return
+            // stack, so the working-stack effect is the callee's net,
+            // and execution resumes right after the call
+            const callee = byAddr.get(tgt) ?? null;
+            if (callee) {
+              const inf = inferred.get(callee.name);
+              depth += inf && inf.net !== null ? inf.net : 0;
+              if (depth < floor) underflow = true;
+              pc += size;
+              continue;
+            }
             opaque = true;
             depth = -1;
             break;
@@ -342,6 +348,13 @@ export function stackLint(rom, symbols, routines) {
           if (depth < floor) underflow = true;
           if (tgt >= r.addr && tgt < r.end) {
             queue.push([tgt, depth]);
+            if (op === 0x40) {
+              // JMI is unconditional: the fall-through is reachable
+              // only through some other branch's target, which the
+              // worklist handles — continuing here manufactures
+              // phantom merge points after every `!&label`
+              break;
+            }
             pc += size;
             continue;
           }
@@ -399,8 +412,9 @@ export function stackLint(rom, symbols, routines) {
           const tgt = indirectTarget(pc);
           if (tgt !== null && tgt >= r.addr && tgt < r.end) {
             queue.push([tgt, depth]);
-            pc += 1;
-            continue;
+            // unconditional: the fall-through is only reachable via
+            // another branch — see the JMI note above
+            break;
           }
           if (tgt !== null) {
             // a resolvable tail-jump to another routine: the known
@@ -430,7 +444,7 @@ export function stackLint(rom, symbols, routines) {
             // conservative: only flag when the previous instruction was
             // a two-byte push and the one before it consumed the value
             const prevOp = prevMnemonic(pc);
-            if (prevOp && /2$/.test(prevOp) && (NET.get(prevOp) ?? 0) > 0) {
+            if (collect && prevOp && /2$/.test(prevOp) && (NET.get(prevOp) ?? 0) > 0) {
               violations.push({
                 file: r.file,
                 line: r.line,
@@ -541,7 +555,7 @@ export function parseSignature(sig) {
  * @returns {Promise<StackLintResult | null>}
  */
 export async function stackLintSource(entryPath) {
-  const routines = await collectRoutines(entryPath);
+  const { routines, allLabels } = await collectRoutines(entryPath);
   if (routines.length === 0) return null;
   const { assemble } = await import("./assembler.js");
   const res = await assemble(entryPath);
@@ -559,28 +573,36 @@ export async function stackLintSource(entryPath) {
   const all = [...sym.entries()]
     .filter(([a]) => a >= 0x0100)
     .sort((a, b) => a[0] - b[0]);
+  // a label -> address map for the end computation: the assembler's
+  // 54K scope rules name a sublabel after the parent's FIRST segment
+  // (@menubar/set-scale's &ss-def is menubar/ss-def), so a sublabel
+  // prefix match cannot bound a routine — the exact source semantic is
+  // the next @label of any kind, wherever it lands in address order.
+  const byName = new Map();
+  for (const [a, l] of sym) byName.set(l, a);
+  const labelAddrs = [];
+  {
+    const seenNames = new Set();
+    for (const name of allLabels) {
+      if (seenNames.has(name)) continue;
+      seenNames.add(name);
+      const a = byName.get(name);
+      if (a !== undefined) labelAddrs.push(a);
+    }
+  }
+  labelAddrs.sort((a, b) => a - b);
   for (const r of routines) {
-    let addr = null;
-    for (const [a, l] of all) {
-      if (l === r.name) {
-        addr = a;
-        break;
-      }
-    }
-    if (addr === null) continue;
+    const addr = byName.get(r.name);
+    if (addr === undefined) continue;
     r.addr = addr;
-    const i = all.findIndex(([a]) => a === addr);
-    // the routine's end = the next label that is NOT one of its own
-    // sublabels (parent/sub-labels share the 'name/...' prefix)
-    let end = 0x0100 + rom.length;
-    for (let k = i + 1; k < all.length; k++) {
-      const l = all[k][1];
-      if (!l.startsWith(r.name + "/")) {
-        end = all[k][0];
+    // the end = the first @label whose address is past this routine
+    r.end = 0x0100 + rom.length;
+    for (const a of labelAddrs) {
+      if (a > addr) {
+        r.end = a;
         break;
       }
     }
-    r.end = end;
   }
   const valid = routines.filter((r) => r.addr >= 0x0100 && r.end > r.addr);
   return stackLint(rom, sym, valid);
@@ -598,6 +620,8 @@ export async function collectRoutines(entryPath) {
   );
   /** @type {CodeRoutine[]} */
   const routines = [];
+  /** @type {string[]} */
+  const allLabels = [];
   /** @type {Set<string>} */
   const visited = new Set();
 
@@ -631,6 +655,7 @@ export async function collectRoutines(entryPath) {
         }
         if (token.startsWith("@")) {
           const name = token.slice(1);
+          allLabels.push(name);
           // the body: scan forward until the next label or the first opcode
           let declared = null;
           let isCode = false;
@@ -663,5 +688,5 @@ export async function collectRoutines(entryPath) {
   }
 
   await visit(entryPath);
-  return routines;
+  return { routines, allLabels };
 }

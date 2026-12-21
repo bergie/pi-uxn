@@ -106,3 +106,48 @@ test("linter: dotted label before a store rune is fine", async () => {
   const bare = r.violations.filter((v) => v.rule === "BARE_LABEL_STORE");
   assert.equal(bare.length, 0);
 });
+
+test("stackLintSource: byte-accounting of loads, stores and shifts is exact", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "uxn-stacklint-net-"));
+  writeRom(dir, {
+    "main.tal": [
+      "|00 @System &vector $2 &expansion $2 &wst $1 &rst $1 &metadata $2 &r $2 &g $2 &b $2 &debug $1 &state $1",
+      "|a0 @File1 &vector $2 &success $2 &stat $2 &delete $1 &append $1 &name $2 &length $2 &read $2 &write $2",
+      "|0100",
+      "( dst* src* len* -- : the mem-cpy shape plus one balanced idiom",
+      "  per opcode whose accounting regressed: STH STHr, STH2 STH2r,",
+      "  STR2, SFT2, LDR2. Every addition nets zero, so the routine must",
+      "  lint clean. )",
+      "@t1 ( dst* src* len* -- )",
+      "\t;cell/b STA2",
+      "\t;cell/d STA2",
+      "\t;cell/e STA2",
+      "\t&loop",
+      "\t\t;cell/a LDA2 #0000 EQU2 ?&done",
+      "\t\t;cell/d LDA2 LDA",
+      "\t\t;cell/e LDA2 STA",
+      "\t\t;cell/e LDA2 INC2 ;cell/e STA2",
+      "\t\t;cell/d LDA2 INC2 ;cell/d STA2",
+      "\t\t;cell/a LDA2 #0001 SUB2 ;cell/a STA2",
+      "\t\t( the balanced opcode idioms )",
+      "\t\t;cell/b LDA #01 EQU POP",
+      "\t\t;cell/b LDA #01 NEQ POP",
+      "\t\t;cell/a LDA2 #03 SFT2 POP2",
+      "\t\t;cell/a LDA2 #02 STR2",
+      "\t\tSTH STHr",
+      "\t\tSTH2 STH2r",
+      "\t\t#01 LDR2 POP2",
+      "\t\t!&loop",
+      "\t&done",
+      "\tJMP2r",
+      "|0200",
+      "@cell &a $2 &b $2 &d $2 &e $2",
+    ].join("\n"),
+  });
+  const r = await stackLintSource(path.join(dir, "main.tal"));
+  assert.ok(r);
+  const real = r.violations.filter(
+    (v) => v.rule === "SIGNATURE_MISMATCH" || v.rule === "PATH_DIVERGENCE",
+  );
+  assert.deepEqual(real, [], "a balanced routine must not be flagged: " + JSON.stringify(real));
+});

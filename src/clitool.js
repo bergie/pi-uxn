@@ -53,15 +53,19 @@ export function runCliRom(machine, romBytes, args, options = {}) {
     ok = false;
     fault = /** @type {CliRomResult["fault"]} */ (boot);
   } else if (machine.console.vector) {
-    // uxn2.c main(): every argument is delivered unconditionally — even
-    // if the tool halts itself (System/state) mid-stream, the remaining
-    // Console vectors still fire; dev[0x0f] is only checked after the
-    // whole argument loop. Each byte sets Console/read and Console/type
-    // before evaluating the vector, exactly like console_input().
+    // uxncli.c console_input(): once the tool has halted (dev[0x0f]),
+    // no further bytes reach the ROM at all — the vector is not even
+    // evaluated for the remaining arguments or their delimiters.
+    // (uxn2 evaluates unconditionally; the two VMs diverge here. The
+    // uxncli semantics are the sane ones for console tools: a tool
+    // that finished its work receives nothing more.) Each byte sets
+    // Console/read and Console/type before evaluating the vector,
+    // exactly like console_input().
     for (let i = 0; i < args.length; i++) {
       const text = `${args[i]}\n`;
       const final = i === args.length - 1;
       for (let j = 0; j < text.length; j++) {
+        if (machine.uxn.exitRequest >= 0) continue;
         const isDelim = j === text.length - 1;
         machine.uxn.dev[0x12] = text.charCodeAt(j) & 0xff;
         machine.uxn.dev[0x17] = isDelim ? (final ? 0x4 : 0x3) : 0x2;
