@@ -9,3 +9,4 @@ test/fixtures/leaky.tal
 test/fixtures/busy.tal
 test/fixtures/lint-meta-size.tal
 test/fixtures/tap-plain.tal
+.DS_Store
