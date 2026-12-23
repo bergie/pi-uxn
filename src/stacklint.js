@@ -168,10 +168,12 @@ for (const [n, v] of [...NET]) {
  * @property {string | null} declared  the stack comment, if any
  */
 
+/** @typedef {{net: number | null, opaque: boolean, underflow?: boolean, exits?: number[]}} InferredEffect */
+
 /**
  * @typedef {Object} StackLintResult
  * @property {Array<{file: string, line: number, rule: string, severity: string, message: string}>} violations
- * @property {Map<string, {net: number | null, opaque: boolean}>} inferred
+ * @property {Map<string, InferredEffect>} inferred
  */
 
 /**
@@ -213,7 +215,7 @@ export function stackLint(rom, symbols, routines, traceName = undefined) {
     let changed = false;
     const romEnd = 0x0100 + rom.length;
     for (const r of routines) {
-      const prev = inferred.get(r.name);
+      const prev = inferred.get(r.name) ?? { net: null, opaque: false };
       const res = simulate(r, false);
       if (res.net !== prev.net || res.opaque !== prev.opaque) changed = true;
       if (res.fellThrough && r.end < romEnd) {
@@ -231,13 +233,13 @@ export function stackLint(rom, symbols, routines, traceName = undefined) {
   // final reporting pass: the callee nets have converged, so the branch
   // and merge findings reflect the whole program, not an early pass
   for (const r of routines) {
-    const prev = inferred.get(r.name);
+    const prev = inferred.get(r.name) ?? { net: null, opaque: false };
     simulate(r, true, traceName === r.name);
     inferred.set(r.name, prev);
   }
 
   for (const r of routines) {
-    const inf = inferred.get(r.name);
+    const inf = inferred.get(r.name) ?? { net: null, opaque: false };
     if (inf.opaque) {
       violations.push({
         file: r.file,
@@ -291,7 +293,7 @@ export function stackLint(rom, symbols, routines, traceName = undefined) {
    * worklist; joins with divergent depths make the routine opaque (no
    * warning noise — real code legitimately merges branch shapes).
    */
-  function simulate(r, collect = true, trace = false) {
+  function simulate(/** @type {CodeRoutine} */ r, collect = true, trace = false) {
     const sig = r.declared ? parseSignature(r.declared) : null;
     const floor = sig ? -sig.in : -9999;
     /** @type {Map<number, number>} */
@@ -305,10 +307,11 @@ export function stackLint(rom, symbols, routines, traceName = undefined) {
       sawEnd = false,
       joinWarned = false;
     while (queue.length > 0) {
-      let [pc, depth] = queue.shift();
+      const head = /** @type {number[]} */ (queue.shift());
+      let [pc, depth] = head;
       while (pc < r.end) {
         if (seen.has(pc)) {
-          const prior = seen.get(pc);
+          const prior = /** @type {number} */ (seen.get(pc));
           if (prior !== depth) {
             // a divergent join: one path leaves a different depth —
             // this is the leak signature; continue with the min so the
@@ -534,7 +537,7 @@ export function stackLint(rom, symbols, routines, traceName = undefined) {
    * the call target at the pc: a direct `LIT2 <addr>` before the call,
    * or an indirect `LIT <zp-cell>; LDZ2; JSR2` resolved via the jt map
    */
-  function indirectTarget(pc) {
+  function indirectTarget(/** @type {number} */ pc) {
     const idx = pc - 0x0100;
     if (idx >= 3 && rom[idx - 3] === 0xa0) {
       return (rom[idx - 2] << 8) | rom[idx - 1];
@@ -546,7 +549,7 @@ export function stackLint(rom, symbols, routines, traceName = undefined) {
     return null;
   }
 
-  function prevMnemonic(pc) {
+  function prevMnemonic(/** @type {number} */ pc) {
     const idx = pc - 0x0100;
     if (idx < 1) return null;
     const op = rom[idx - 1];
@@ -576,12 +579,12 @@ export function parseSignature(sig) {
   const body = m[1];
   const parts = body.split(/--|->/);
   if (parts.length !== 2) return null;
-  const tok = (side) => side.trim().split(/\s+/).filter(Boolean);
+  const tok = (/** @type {string} */ side) => side.trim().split(/\s+/).filter(Boolean);
   const all = [...tok(parts[0]), ...tok(parts[1])];
   for (const t of all) {
     if (!t.endsWith("*") && !t.endsWith("^") && t !== "0") return null;
   }
-  const count = (side) => {
+  const count = (/** @type {string} */ side) => {
     let bytes = 0;
     for (const t of tok(side)) {
       if (t.endsWith("*")) bytes += 2;
@@ -600,12 +603,12 @@ export function parseSignature(sig) {
  * @param {string} entryPath
  * @returns {Promise<StackLintResult | null>}
  */
-export async function stackLintSource(entryPath, options = {}) {
+export async function stackLintSource(entryPath, /** @type {{trace?: string}} */ options = {}) {
   const { routines, allLabels } = await collectRoutines(entryPath);
   if (routines.length === 0) return null;
   const { assemble } = await import("./assembler.js");
   const res = await assemble(entryPath);
-  if (!res.ok) return null;
+  if (!res.ok || !res.romPath) return null;
   const rom = new Uint8Array(fsNode.readFileSync(res.romPath));
   /** @type {Map<number, string>} */
   const sym =
@@ -658,7 +661,7 @@ export async function stackLintSource(entryPath, options = {}) {
  * Collect the code routines from the source: every label whose body
  * starts with an opcode, with its declared stack comment and file/line.
  * @param {string} entryPath
- * @returns {Promise<CodeRoutine[]>}
+ * @returns {Promise<{routines: CodeRoutine[], allLabels: string[]}>}
  */
 export async function collectRoutines(entryPath) {
   const { tokenizeLine, isOpcode, checkOpenComment } = await import(

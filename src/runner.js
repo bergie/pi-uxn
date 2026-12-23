@@ -108,8 +108,9 @@ function tapFromAgent(events) {
 
 /**
  * Run a test ROM headlessly.
+ * Run a test ROM headlessly.
  * @param {string} entryPath
- * @param {{workDir?: string, maxCycles?: number, uxnasmPath?: string, strict?: boolean, mode?: 'app' | 'lib'}} [options]
+ * @param {{workDir?: string, maxCycles?: number, uxnasmPath?: string, strict?: boolean, leakCheck?: boolean, mode?: 'app' | 'lib'}} [options]
  * @returns {Promise<TestSummary>}
  */
 export async function runTests(entryPath, options = {}) {
@@ -143,7 +144,9 @@ export async function runTests(entryPath, options = {}) {
   machine.uxn.setSymbols(asm.symbols);
   const rom = (await import("node:fs")).readFileSync(asm.romPath);
   machine.loadRom(new Uint8Array(rom));
-  const result = machine.uxn.evalVector(0x0100, options.maxCycles ?? 1_000_000);
+  const result = machine.uxn.evalVector(0x0100, options.maxCycles ?? 1_000_000, {
+    leakCheck: options.leakCheck === true,
+  });
   const { stdout, stderr } = machine.console.drainOutput();
 
   /** @type {TestSummary} */

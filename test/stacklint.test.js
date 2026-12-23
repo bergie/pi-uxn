@@ -7,12 +7,14 @@ import * as os from "node:os";
 import { stackLintSource, parseSignature } from "../src/stacklint.js";
 import { lint } from "../src/linter.js";
 
+/** @param {string} dir @param {Record<string, string>} files */
 const writeRom = (dir, files) => {
   for (const [name, src] of Object.entries(files)) {
     const p = path.join(dir, name);
     fs.mkdirSync(path.dirname(p), { recursive: true });
     fs.writeFileSync(p, src);
   }
+  /** @param {string} name */
   return (name) => path.join(dir, name);
 };
 

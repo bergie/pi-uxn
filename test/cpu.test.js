@@ -524,3 +524,49 @@ test("stackHex formats dumps", () => {
   const stack = new Uint8Array([0xde, 0xad]);
   assert.equal(stackHex(stack, 2), "de ad <02");
 });
+
+test("vector exit reports stack leak in the result fields", () => {
+  const uxn = new Uxn();
+  uxn.ram.set([0x80, 0x2a, 0x00], 0x0100); // LIT #2a, BRK
+  const result = uxn.evalVector(0x0100);
+  assert.equal(result.ok, true);
+  assert.equal(result.wstLeak, 1);
+  assert.equal(result.rstLeak, 0);
+});
+
+test("balanced vector reports zero leak", () => {
+  const uxn = new Uxn();
+  uxn.ram.set([0x80, 0x2a, 0x02, 0x00], 0x0100); // LIT #2a, POP, BRK
+  const result = uxn.evalVector(0x0100);
+  assert.equal(result.ok, true);
+  assert.equal(result.wstLeak, 0);
+  assert.equal(result.rstLeak, 0);
+});
+
+test("leakCheck traps a leaking vector and leaves the residue visible", () => {
+  const uxn = new Uxn();
+  uxn.ram.set([0x80, 0x2a, 0x00], 0x0100); // LIT #2a, BRK
+  const result = uxn.evalVector(0x0100, 100000, { leakCheck: true });
+  assert.equal(result.ok, false);
+  assert.equal(result.fault, "WST_LEAK");
+  // trapped before the restore: the residue is on the stack for the dump
+  assert.equal(uxn.wstPtr, 1);
+  assert.equal(uxn.wst[0], 0x2a);
+});
+
+test("leakCheck traps a return-stack leak as RST_LEAK", () => {
+  const uxn = new Uxn();
+  // LIT2 abcd, STH2, BRK — wst clean, rst two deep
+  uxn.ram.set([0xa0, 0xab, 0xcd, 0x2f, 0x00], 0x0100);
+  const result = uxn.evalVector(0x0100, 100000, { leakCheck: true });
+  assert.equal(result.ok, false);
+  assert.equal(result.fault, "RST_LEAK");
+  assert.equal(uxn.rstPtr, 2);
+});
+
+test("leakCheck passes a balanced vector cleanly", () => {
+  const uxn = new Uxn();
+  uxn.ram.set([0x80, 0x2a, 0x02, 0x00], 0x0100); // LIT #2a, POP, BRK
+  const result = uxn.evalVector(0x0100, 100000, { leakCheck: true });
+  assert.equal(result.ok, true);
+});

@@ -3,6 +3,7 @@
 All notable changes to this project are documented in this file.
 
 ## [Unreleased]
+- Harness-level stack-leak detection: `evalVector` gains an opt-in `leakCheck` option that traps (`WST_LEAK` / `RST_LEAK`, symbolicated to the routine that was exiting) when a vector leaves its stacks above entry depth — residue the harness's BRK restore otherwise absorbs silently and real hardware accumulates until overflow, a bug class the BRK-restore semantics previously made invisible to every harness path. Every clean exit also reports `wstLeak`/`rstLeak` fields, so probes can measure residue without opting into the trap. The `uxn_test` tool exposes `leakCheck` (default off, so suites with knowingly-benign residues keep passing). Also clears the type-check debt the stack-inference work left: `stacklint.js`'s inference map now has an explicit `InferredEffect` type, `collectRoutines`' return type matches its actual shape (and `index.js` the new shape), and the implicit-any parameters are annotated — `tsc --noEmit` is clean again.
 
 ## [0.7.2] - 2026-12-22
 

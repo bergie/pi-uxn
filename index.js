@@ -199,7 +199,8 @@ export default function (pi) {
         // assembly failures are reported by uxn_test / uxn_run
       }
       if (params.signatures) {
-        const routines = await collectRoutines(params.entryFile);
+        const collected = await collectRoutines(params.entryFile);
+        const routines = collected.routines;
         /** @type {Map<string, typeof routines>} */
         const byFile = new Map();
         for (const r of routines) {
@@ -239,7 +240,7 @@ export default function (pi) {
     name: "uxn_test",
     label: "Uxn Test",
     description:
-      "Lint, assemble (uxnasm) and headlessly execute a .tal test ROM. Captures AgentTest (0xd0) TAP assertions, stack-leak checks (tap-mark/tap-check) and memory snapshots. On failure returns the exact fault with resolved symbol, stack dumps and zero page. Use with the tal tap.tal library.",
+      "Lint, assemble (uxnasm) and headlessly execute a .tal test ROM. Captures AgentTest (0xd0) TAP assertions, stack-leak checks (tap-mark/tap-check) and memory snapshots. Optional leakCheck traps vectors that exit with stacks above their entry depth. On failure returns the exact fault with resolved symbol, stack dumps and zero page. Use with the tal tap.tal library.",
     parameters: Type.Object({
       entryFile: Type.String({ description: "Path to the test .tal file" }),
       workDir: Type.Optional(
@@ -252,6 +253,12 @@ export default function (pi) {
           description: "Cycle budget per vector (default 1000000)",
         }),
       ),
+      leakCheck: Type.Optional(
+        Type.Boolean({
+          description:
+            "Trap (fail) when the ROM exits a vector with stacks above their entry depth — catches residue the harness restore would otherwise absorb and real hardware would accumulate (default false)",
+        }),
+      ),
     }),
     async execute(
       /** @type {string} */ _toolCallId,
@@ -260,6 +267,7 @@ export default function (pi) {
       const summary = await runTests(params.entryFile, {
         workDir: params.workDir,
         maxCycles: params.maxCycles,
+        leakCheck: params.leakCheck,
       });
       /** @type {Record<string, unknown>} */
       const payload = {

@@ -14,7 +14,7 @@
  * device may reach the other banks, matching the Varvara 80K+ model.
  */
 
-/** @typedef {'WST_UNDERFLOW' | 'WST_OVERFLOW' | 'RST_UNDERFLOW' | 'RST_OVERFLOW' | 'CYCLE_LIMIT'} UxnFaultKind */
+/** @typedef {'WST_UNDERFLOW' | 'WST_OVERFLOW' | 'RST_UNDERFLOW' | 'RST_OVERFLOW' | 'CYCLE_LIMIT' | 'WST_LEAK' | 'RST_LEAK'} UxnFaultKind */
 
 /**
  * Structured trap returned when a vector run halts abnormally.
@@ -38,6 +38,11 @@
  * @property {number} pc - address after the final instruction
  * @property {string} wst
  * @property {string} rst
+ * @property {number} [wstLeak] - working-stack bytes the vector left
+ * above its entry depth (present on a clean BRK exit; the harness
+ * restores entry depths either way, real hardware would keep them)
+ * @property {number} [rstLeak] - return-stack bytes left above entry
+ * depth on a clean BRK exit
  */
 
 const RAM_PAGES = 16;
@@ -249,7 +254,12 @@ export class Uxn {
    * exit code survives until the ROM writes a new one).
    * @param {number} addr
    * @param {number} [maxCycles] - default 1_000_000 per vector call
-   * @param {{ignoreHalt?: boolean}} [options]
+   * @param {{leakCheck?: boolean, ignoreHalt?: boolean}} [options]
+   *        leakCheck: trap (WST_LEAK / RST_LEAK) instead of returning
+   *        cleanly when the vector exits with stacks above their entry
+   *        depth — the residue the harness restore would otherwise
+   *        silently absorb, and real hardware would accumulate until
+   *        overflow. Off by default.
    * @returns {UxnRunResult | UxnTrap}
    */
   evalVector(addr, maxCycles = 1_000_000, options = {}) {
@@ -262,6 +272,7 @@ export class Uxn {
         rst: stackHex(this.rst, this.rstPtr),
       };
     }
+    const leakCheck = options.leakCheck === true;
     const entryWst = this.wstPtr;
     const entryRst = this.rstPtr;
     // Re-arm the System/wst|rst port view at the vector boundary (79K stock:
@@ -299,6 +310,18 @@ export class Uxn {
           switch (instr & 0xe0) {
             case 0x00: {
               // BRK
+              const wstLeak = this.wstPtr - entryWst;
+              const rstLeak = this.rstPtr - entryRst;
+              if (leakCheck && (wstLeak !== 0 || rstLeak !== 0)) {
+                // Trap before the restore: the trap's stack dumps show
+                // the leaked bytes themselves, symbolication names the
+                // routine that was exiting when the leak surfaced.
+                throw new UxnFault(
+                  wstLeak !== 0 ? "WST_LEAK" : "RST_LEAK",
+                  (pc - 1) & MASK16,
+                  instr,
+                );
+              }
               this.wstPtr = entryWst;
               this.rstPtr = entryRst;
               // Mirror stock: the port-visible pointer is the restored global.
@@ -310,6 +333,8 @@ export class Uxn {
                 pc,
                 wst: stackHex(this.wst, this.wstPtr),
                 rst: stackHex(this.rst, this.rstPtr),
+                wstLeak,
+                rstLeak,
               };
             }
             case 0x20: {

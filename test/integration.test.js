@@ -200,6 +200,27 @@ test("runTests catches a real stack bug", async () => {
     );
 });
 
+test("runTests leakCheck traps a clean-exit leak the restore would absorb", async () => {
+  const leakyExit = fixtures("leaky-exit.tal");
+  const { writeFileSync } = await import("node:fs");
+  // pushes two bytes and exits cleanly: the harness restore absorbs the
+  // residue silently unless leakCheck is on
+  writeFileSync(
+    leakyExit,
+    `|00 @System &vector $2 &expansion $2 &wst $1 &rst $1 &metadata $2 &r $2 &g $2 &b $2 &debug $1 &state $1
+|0100
+@on-reset ( -> )
+	#01 #02
+	BRK
+`,
+  );
+  const without = await runTests(leakyExit);
+  assert.equal(without.ok, true);
+  const withCheck = await runTests(leakyExit, { leakCheck: true });
+  assert.equal(withCheck.ok, false);
+  assert.match(withCheck.failure ?? "", /WST_LEAK/);
+});
+
 test("uiSim boots a screen fixture and reports the grid", async () => {
   const result = await uiSim(fixtures("screen.tal"), {});
   assert.equal(result.ok, true);
